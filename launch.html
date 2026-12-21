@@ -1,13 +1,12 @@
-// To obtain authorized access to medical data, this page uses the SMART on FHIR protocol to redirect the user to a SMART sandbox for patient sign-in. 
-// After sign-in, the sandbox redirects back to index.html with an access token in the URL fragment. 
 
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in | HealthLens </title>
-  // importing the fhir-client library from jsdelivr CDN
+  <title>Sign in | HealthLens</title>
+
+  <!-- Import the SMART on FHIR client library -->
   <script src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.2/bundle/fhir-client.js"></script>
 </head>
 
@@ -17,32 +16,15 @@
     <p>You are leaving this page for the SMART sandbox. Sign in there as the patient, then the sandbox sends you back here.</p>
     <p id="error"></p>
   </main>
+
   <script>
-    // Patient standalone against the SMART Health IT R4 sandbox.
-    // The sandbox reads the "/sim/..." segment and shows a patient login
-    // because the launch type is patient-standalone (the 3 below).
-    // A different iss on the query string wins, so the SMART Launcher can
-    // still start this same page.
-    var launchOptions = [
-      3, "", "", "AUTO",
-      0, 0, 0,
-      "", "", "", "", "", "", "",
-      0, 1, ""
-    ];
+    // SMART Health IT R4 sandbox configured with six selected patients.
+    const sandboxIss = "https://launch.smarthealthit.org/v/r4/sim/WzMsIjcxMzA0YzJlLTY0YjAtNGI1Ny05MWY2LTJjMWZmNzcxZDcyYyw2NGRlNTU0ZC1jMjhkLTQyYmQtYmQ3OC03NDYyODkzOGEwMmYsYmVlYjgxMzEtYmQyZi00NmU3LWFhMTAtNjU1MzM0M2QzMmNlLDMyY2Q5ZmE0LTdhMzItNGRlMS1iY2UyLTU0OGUzNzE1MTU0MCwzN2QyMWUyNi1lZmJlLTQ2Y2ItODNmNS1lYjBhNzE5OWNlZDYsYjkzNDUyYzktZmIxNy00NjY2LTkwOWUtYjEwYmIwNzQ0MDdiIiwiIiwiQVVUTyIsMCwwLDAsIiIsIiIsIiIsIiIsIiIsIiIsIiIsMCwxLCIiXQ/fhir";
 
-    var sandboxIss = "https://launch.smarthealthit.org/v/r4/sim/WzMsIjcxMzA0YzJlLTY0YjAtNGI1Ny05MWY2LTJjMWZmNzcxZDcyYyw2NGRlNTU0ZC1jMjhkLTQyYmQtYmQ3OC03NDYyODkzOGEwMmYsYmVlYjgxMzEtYmQyZi00NmU3LWFhMTAtNjU1MzM0M2QzMmNlLDMyY2Q5ZmE0LTdhMzItNGRlMS1iY2UyLTU0OGUzNzE1MTU0MCwzN2QyMWUyNi1lZmJlLTQ2Y2ItODNmNS1lYjBhNzE5OWNlZDYsYjkzNDUyYzktZmIxNy00NjY2LTkwOWUtYjEwYmIwNzQ0MDdiIiwiIiwiQVVUTyIsMCwwLDAsIiIsIiIsIiIsIiIsIiIsIiIsIiIsMCwxLCIiXQ/fhir"
-      + btoa(JSON.stringify(launchOptions)).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_")
-      + "/fhir";
-
-    // authorize() redirects the browser. Code after it does not run
-    // unless the sandbox cannot be reached.
+    // Initiate SMART OAuth authorization.
     FHIR.oauth2.authorize({
-      // Public client. The sandbox does not require a registered secret.
       clientId: "my_web_app",
-      // launch/patient asks the sandbox to pick the patient during sign-in.
       scope: "launch/patient openid fhirUser patient/Patient.read patient/AllergyIntolerance.read patient/Condition.read patient/MedicationRequest.read patient/Immunization.read patient/Observation.read",
-      // Must be this app's index.html. fhir-client turns the relative URL
-      // into the full GitHub Pages URL before sending it.
       redirectUri: "https://mehrsa10.github.io/SMART-FHIR-APP/index.html",
       iss: sandboxIss
     }).catch(function (error) {
