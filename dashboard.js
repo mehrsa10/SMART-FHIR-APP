@@ -1,4 +1,4 @@
-const DASHBOARD_RELEASE="4.1";
+const DASHBOARD_RELEASE="4.2";
 // Sprint 1 UI layer. No FHIR requests, AI prompts, or clinical thresholds here.
 const VIEW_NAMES = { overview: "Overview", timeline: "Health Timeline", visit: "Visit Preparation", privacy: "Privacy & Data" };
 
@@ -24,12 +24,8 @@ function initializeWorkspace() {
   });
   document.getElementById("result-search").addEventListener("input", filterResultGroups);
   document.getElementById("manage-ai").addEventListener("click", () => {
-    history.pushState(null, "", "#visit");
-    openCurrentView();
-    document.getElementById("visit-extras").open=true;
-    document.getElementById("ai-visit").open=true;
-    document.getElementById("ai-synthetic").focus();
-    document.getElementById("ai-visit").scrollIntoView({block:"start"});
+    const toggle=document.getElementById("privacy-ai-consent");
+    toggle.focus();toggle.scrollIntoView({block:"center"});
   });
   document.getElementById("privacy-signout").addEventListener("click", () =>
     document.getElementById("sign-out").click()

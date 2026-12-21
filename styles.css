@@ -273,7 +273,7 @@ select,input[type=search],textarea{max-width:100%;min-height:44px;border:1px sol
 
 /* Sprint 3.1 — calm two-step visit flow and sign-in gate.
    Existing HealthLens tokens, no new dependency. */
-:root{--healthlens-release:4.1}
+:root{--healthlens-release:4.2}
 .auth-gate{min-height:100vh;display:grid;place-items:center;padding:28px}
 .auth-card{width:min(100%,440px);padding:32px;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);display:grid;gap:16px}
 .auth-card h1{font-size:26px;line-height:1.2}
@@ -385,3 +385,12 @@ select,input[type=search],textarea{max-width:100%;min-height:44px;border:1px sol
 @media(max-width:640px){.insight-card>summary{padding:14px 16px}.insight-content{padding:14px 16px}}
 
 .insight-focus-note{border-left:3px solid var(--accent);background:var(--surface-muted);padding:10px 12px;font-size:13px;line-height:1.5;color:var(--ink)}
+
+/* Sprint 4.2 — quiet evidence-linked AI discussion. */
+.ai-source-facts{list-style:none;margin:10px 0;padding:0;display:grid;gap:7px;font-size:13px;color:var(--ink-muted);line-height:1.5;overflow-wrap:anywhere}
+.ai-source-facts li{border-left:2px solid var(--border);padding-left:10px}
+.ai-discussion-question{font-weight:550;font-size:14px;line-height:1.5;color:var(--accent);margin-top:10px}
+.ai-all-facts>summary{cursor:pointer;font-size:13px;color:var(--accent);font-weight:600;padding:8px 0}
+.ai-all-facts .insight-facts{margin-top:8px}
+.ai-privacy-panel{margin-top:20px}
+.ai-prompt-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;padding:12px;background:var(--surface-muted);border:1px solid var(--border);border-radius:6px;font:12px/1.5 ui-monospace,monospace;margin-top:12px}

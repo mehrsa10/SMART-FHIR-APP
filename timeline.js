@@ -1,4 +1,4 @@
-const TIMELINE_RELEASE="4.1";
+const TIMELINE_RELEASE="4.2";
 // HealthLens Sprint 2.1 — health categories, paired BP display, and visit selections.
 // Read-only presentation of the FHIR observations already retrieved by app.js.
 // No network calls, clinical thresholds, diagnostic rules, or model inference.

@@ -1,8 +1,8 @@
-const VISIT_RELEASE="4.1";
+const VISIT_RELEASE="4.2";
 // Sprint 3 — evidence-first visit preparation. All state is in this page session.
 // No data requests, medical thresholds, diagnosis, risk scores or treatment advice.
 const VISIT_DEFAULT_OPENING="I would like to review my record and clarify my questions during my visit.";
-const visitState={data:null,candidates:[],entries:[],nextPersonal:1,opening:VISIT_DEFAULT_OPENING,showMore:false,editing:false,revision:0};
+const visitState={data:null,candidates:[],aiTopics:[],nextAI:1,entries:[],nextPersonal:1,opening:VISIT_DEFAULT_OPENING,showMore:false,editing:false,revision:0};
 const vv=id=>document.getElementById(id);
 const vn=(tag,text,className)=>timelineNode(tag,text,className);
 const VISIT_FLAGS={H:"High",L:"Low",HH:"Critical high",LL:"Critical low",A:"Abnormal",AA:"Critical abnormal"};
@@ -103,11 +103,11 @@ function visitLoad(data){
   visitState.revision++;
   document.body?.classList?.remove("visit-printing");
   visitState.data=data;visitState.candidates=visitBuildCandidates(data,timelineState.groups);
-  visitState.nextPersonal=1;visitState.opening=VISIT_DEFAULT_OPENING;visitState.showMore=false;visitState.editing=false;
+  visitState.aiTopics=[];visitState.nextAI=1;visitState.nextPersonal=1;visitState.opening=VISIT_DEFAULT_OPENING;visitState.showMore=false;visitState.editing=false;
   vv("visit-extras").open=false;vv("ai-visit").open=false;
   vv("visit-opening").value=visitState.opening;vv("visit-personal").value="";vv("visit-copy-feedback").textContent="";
   vv("visit-agenda-status").textContent="";
-  // Local model sees a shortlist with generic topic/evidence metadata only.
+  // Local model sees selected clinical evidence, never personal questions.
   aiCandidates=visitState.candidates;
   vv("ai-synthetic").checked=false;
   vv("ai-focus").value="general";
@@ -206,7 +206,7 @@ function visitRender(){
   vv("visit-edit-toggle").setAttribute("aria-expanded",String(editing));
   vv("visit-edit-toggle").textContent=editing?"Finish customizing":"Customize questions";
   for(const [index,entry] of visitState.entries.entries()){
-    const c=visitState.candidates.find(x=>x.id===entry.id);
+    const c=visitFindTopic(entry.id);
     const li=vn("li",null,"visit-agenda-item"),number=vn("span",String(index+1),"visit-question-number");
     number.setAttribute("aria-hidden","true");
     const content=vn("div",null,"visit-question-content");
@@ -258,20 +258,25 @@ function visitRenderSuggestions(){
   vv("visit-show-more").hidden=others.length<=4;
   vv("visit-show-more").textContent=visitState.showMore?"Show fewer topics":"Show all "+others.length+" other topics";
 }
+function visitFindTopic(id){return visitState.candidates.find(x=>x.id===id)||visitState.aiTopics.find(x=>x.id===id);}
 function visitApplyAI(){
   const plan=displayedAIPlan;
   if(!plan||plan.mode!=="ai")return;
-  // An explicit patient action applies AI order. Never delete an existing
-  // personal or selected question, and never overwrite edited wording.
+  // Add explicitly accepted generated topics; never overwrite edited questions
+  // or delete previously selected topics. Avoid duplicating a repeated AI run.
   const entries=visitState.entries.slice(),chosen=[];
-  for(const c of plan.questions){
-    const existing=entries.find(e=>e.id===c.id);
-    const verified=visitState.candidates.find(x=>x.id===c.id);
-    if(verified)chosen.push(existing||{id:verified.id,question:verified.question,personal:false});
+  for(const proposal of plan.questions){
+    let verified=visitState.aiTopics.find(x=>x.question===proposal.question&&x.evidence===proposal.evidence);
+    if(!verified){
+      verified={...proposal,id:"g"+visitState.nextAI++};visitState.aiTopics.push(verified);
+    }
+    const existing=entries.find(e=>e.id===verified.id||e.question===verified.question);
+    const entry=existing||{id:verified.id,question:verified.question,personal:false};
+    if(!chosen.some(e=>e.id===entry.id))chosen.push(entry);
   }
   visitState.entries=[...chosen,...entries.filter(e=>!chosen.some(c=>c.id===e.id))];
   if(visitState.opening===VISIT_DEFAULT_OPENING){visitState.opening=plan.opening;vv("visit-opening").value=plan.opening;}
-  visitRender();vv("visit-agenda-status").textContent="AI suggestions added and moved first; existing questions and edits kept.";
+  visitRender();vv("visit-agenda-status").textContent="AI discussion questions added first. Existing questions and edits are kept.";
   vv("visit-extras").open=false;
   vv("visit-edit-toggle").focus();
   vv("agenda-title").scrollIntoView({block:"start"});
@@ -285,8 +290,8 @@ function visitBriefText(){
   const entries=visitState.entries.filter(e=>e.question.trim());
   entries.forEach((e,i)=>{
     parts.push((i+1)+". "+e.question.trim());
-    const c=visitState.candidates.find(x=>x.id===e.id);
-    if(c){parts.push("   "+(e.question.trim()===c.question?"Record basis: ":"Original suggested topic (question edited): ")+c.source+" — "+c.evidence);
+    const c=visitFindTopic(e.id);
+    if(c){parts.push("   "+(e.question.trim()===c.question?(c.kind==="AI discussion topic"?"AI discussion topic · record basis: ":"Record basis: "):"Original suggested topic (question edited): ")+c.source+" — "+c.evidence);
       for(const comp of c.comparisons){
         for(const row of [comp.previous,comp.latest].filter(Boolean)){
           parts.push("   Source reading: "+timelineSelectionText(row)+(row.sourceId?" · Observation/"+row.sourceId:""));

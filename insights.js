@@ -1,7 +1,7 @@
-// Sprint 4: contextual, source-grounded explanations. The model can select
-// and order approved fact IDs; only the UI joins them to local record values.
+// Sprint 4.2: source-grounded explanations and clinical discussion synthesis.
+// The model reads selected clinical fields; the UI renders validated evidence.
 // No clinical threshold, diagnosis, predicted risk, or medication advice.
-const INSIGHT_RELEASE="4.1";
+const INSIGHT_RELEASE="4.2";
 const insightState={
   consentRevision:0,
   overview:{revision:0,key:null,items:[],defaults:[],available:false,mode:"record",order:[]},
@@ -132,15 +132,16 @@ function insightSetContext(scope,key,items,defaults,available){
   const state=insightState[scope];
   if(state.key===key)return;
   state.revision++;state.key=key;state.items=items;state.defaults=defaults;
-  state.available=available;state.mode="record";state.order=defaults.slice();
+  state.available=available;state.mode="record";state.order=defaults.slice();state.synthesis=[];
   insightRender(scope);
   insightResetStatus(scope);
   insightSyncControls();
 }
 function insightLoadRecord(data){
   insightState.consentRevision++;
+  groundClearPreview();
   const result=insightOverviewFacts(visitState.candidates);
-  insightSetContext("overview","record-"+visitState.revision,result.items,result.defaults,!!result.items.length);
+  insightSetContext("overview","record-"+visitState.revision,result.items,result.defaults,!!groundRecordCatalog(data,visitState.candidates).length);
   ix("overview-insights").open=false;
   const partial=hasUnavailableSections(data);
   ix("overview-insight-partial").hidden=!partial;
@@ -165,23 +166,33 @@ function insightRender(scope){
   const state=insightState[scope],ui=INSIGHT_UI[scope],list=ix(ui.list);
   list.replaceChildren();
   if(scope==="overview")ix("overview-insight-count").textContent=state.order.length?state.order.length+" highlights":"";
-  ix(ui.mode).textContent=state.mode==="ai"?"Organized by local AI · verified record facts":
-    state.mode==="fallback"?"Record-based explanation · AI unavailable":"Record-based explanation";
+  ix(ui.mode).textContent=state.mode==="ai"?"Local AI · evidence-linked discussion":state.mode==="fallback"?"Record-based explanation · AI unavailable":"Record-based explanation";
   const shown=state.order.map(id=>state.items.find(c=>c.id===id)).filter(Boolean);
   const focus=ix(scope==="overview"?"overview-ai-focus-note":"timeline-ai-focus-note");
-  focus.hidden=state.mode!=="ai"||!shown.length;
-  if(!focus.hidden){
-    const emphasis={
-      source_flag:"Ask what the source's recorded flag means in your individual context.",
-      recorded_change:"Start by discussing the difference between the recorded values.",
-      latest_recorded:"Start with the latest included result and its recorded date.",
-      record_gap:"Start by confirming whether this information is documented elsewhere.",
-      medication_review:"Start by checking whether the prescription requests reflect what you currently take.",
-      reference_context:"Ask how the source reference information applies to your circumstances.",
-      coverage:"Start by clarifying what the connected record does and does not show."
-    };
-    focus.textContent="Suggested focus: "+(emphasis[shown[0].type]||emphasis.coverage);
-  }else focus.textContent="";
+  focus.hidden=state.mode!=="ai";
+  focus.textContent=state.mode==="ai"?"The local model chose these topics from the clinical facts. Review the source entries and questions; no clinical relationship or urgency is established.":"";
+  if(state.mode==="ai"&&state.synthesis?.length){
+    if(scope==="overview")ix("overview-insight-count").textContent=state.synthesis.length+" discussion topics";
+    for(const topic of state.synthesis){
+      const li=inode("li",null,"ai-synthesis-item");
+      li.append(inode("strong",topic.label,"insight-fact-title"),inode("p",topic.explanation,"insight-fact-text"));
+      const facts=inode("ul",null,"ai-source-facts");
+      for(const source of topic.sources)facts.append(inode("li",source.text));
+      li.append(facts,inode("p",topic.question,"ai-discussion-question"));
+      list.append(li);
+    }
+    if(scope==="overview")return;
+    // Timeline keeps every original comparison and reference fact available.
+    const container=inode("li");
+    const details=inode("details",null,"ai-all-facts");
+    details.append(inode("summary","All recorded comparisons and reference details"));
+    const all=inode("ul",null,"insight-facts");
+    for(const item of shown){
+      const li=inode("li");
+      li.append(inode("strong",item.title,"insight-fact-title"),inode("p",item.text,"insight-fact-text"));all.append(li);
+    }
+    details.append(all);container.append(details);list.append(container);return;
+  }
   if(!shown.length){
     list.append(inode("li",scope==="overview"?"No supported highlights were generated from the returned record.":"Choose a measurement to see its explanation.","small muted"));return;
   }
@@ -195,14 +206,15 @@ function insightResetStatus(scope){
   const state=insightState[scope];
   const status=ix(INSIGHT_UI[scope].status);
   status.textContent=!state.available?
-    (scope==="overview"?"No supported highlights to organize.":"No chartable readings to organize."):"";
+    (scope==="overview"?"No supported clinical facts to explain.":"No chartable readings to explain."):"";
 }
 function insightSyncControls(){
+  ix("privacy-ai-consent").checked=insightConsented();
   for(const scope of Object.keys(INSIGHT_UI)){
     const ui=INSIGHT_UI[scope],state=insightState[scope];
     ix(ui.consent).checked=insightConsented();
     ix(ui.button).disabled=aiBusy||!insightConsented()||!state.available;
-    ix(ui.button).textContent=scope==="overview"?"Organize highlights":"Organize explanation";
+    ix(ui.button).textContent=scope==="overview"?"Explain my record":"Explain these results";
     const status=ix(ui.status);
     if(aiBusy&&aiJobScope!==scope&&state.available&&!status.textContent){
       status.textContent="Local AI is working on another page.";state.waiting=true;
@@ -216,15 +228,16 @@ function insightConsentChanged(checked){
   ix("ai-synthetic").checked=!!checked;
   insightState.consentRevision++;
   if(!checked){
-    resetAIOutput();
+    resetAIOutput();groundClearPreview();
     for(const scope of Object.keys(INSIGHT_UI)){
-      const state=insightState[scope];state.mode="record";state.order=state.defaults.slice();
+      const state=insightState[scope];state.mode="record";state.order=state.defaults.slice();state.synthesis=[];
       insightRender(scope);insightResetStatus(scope);
     }
   }
   updateAIButton();
 }
 function insightInitialize(){
+  ix("privacy-ai-consent").addEventListener("change",()=>insightConsentChanged(ix("privacy-ai-consent").checked));
   for(const scope of Object.keys(INSIGHT_UI)){
     const ui=INSIGHT_UI[scope];
     ix(ui.consent).addEventListener("change",()=>insightConsentChanged(ix(ui.consent).checked));
@@ -233,54 +246,36 @@ function insightInitialize(){
   // All three pages share one session choice. No model loads on consent alone.
   insightSyncControls();
 }
-function insightMessages(scope,items){
-  const choices=items.map((item,index)=>({
-    id:item.id,category:insightCategory(item.category),evidence_type:INSIGHT_EVIDENCE_TYPES.has(item.type)?item.type:"coverage",
-    order_hint:index+1,
-    reason:INSIGHT_REASONS.has(item.reason)?item.reason:undefined,
-    direction:["higher","lower","same","not_comparable"].includes(item.direction)?item.direction:undefined
-  }));
-  const purpose=scope==="overview"?"Select up to three useful record-review topics, preferably a mixture of measurement facts and record review.":"Choose up to three facts to explain first; prioritize the recorded measurement comparison over general context. All remaining facts remain visible.";
-  return [
-    {role:"system",content:purpose+" This is a synthetic patient record-review demonstration, not clinical advice. Do not infer severity, urgency, diagnosis or treatment. Return ONLY 1 to 3 distinct IDs from the supplied list, in preferred order, separated by commas. For example: "+choices.slice(0,2).map(choice=>choice.id).join(",")+". No text, JSON or explanation."},
-    {role:"user",content:JSON.stringify({page:scope,available_facts:choices})}
-  ];
+function insightMessages(scope,catalog,data=visitState.data){
+  return groundMessages(scope,catalog,data);
 }
-function insightValidate(raw,items){
-  if(typeof raw!=="string"||raw.length>2000)throw Error("Invalid insight output");
-  const allowed=new Set(items.map(c=>c.id));
-  const plain=aiPlainIds(raw,allowed,3);
-  if(plain)return plain;
-  const parsed=aiUnwrapJSON(raw),ids=parsed?.fact_ids;
-  if(!parsed||Array.isArray(parsed)||Object.keys(parsed).length!==1||!Array.isArray(ids)||!ids.length||
-    ids.length>3||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=="string"||!allowed.has(id)))throw Error("Unsupported fact IDs");
-  return ids.slice();
-}
+function insightValidate(raw,catalog){return groundReadDirectives(raw,catalog);}
 async function generateContextInsight(scope){
   const state=insightState[scope],ui=INSIGHT_UI[scope];
   if(!ui||aiBusy||!state.available||!insightConsented())return;
   const revision=state.revision,consent=insightState.consentRevision,patient=visitState.revision;
-  const items=state.items.slice(),status=ix(ui.status);
+  const catalog=scope==="overview"?groundRecordCatalog(visitState.data,visitState.candidates):groundTimelineCatalog(visitState.data,timelineState);
+  const status=ix(ui.status);
   const current=()=>revision===state.revision&&consent===insightState.consentRevision&&patient===visitState.revision&&insightConsented();
   aiBusy=true;aiJobScope=scope;aiProgressStatusId=ui.status;aiJobIsCurrent=current;
   updateAIButton();
   try{
+    if(!catalog.length)throw aiFailure("INVALID_OUTPUT");
+    const messages=insightMessages(scope,catalog);
+    groundSetPreview(scope,messages);
     status.textContent="Preparing the local model…";
     const engine=await getAIEngine();
     if(!current())return;
-    status.textContent="Organizing verified record facts…";
-    const chosen=await aiValidatedCompletion(engine,insightMessages(scope,items),
-      raw=>insightValidate(raw,items),current,status);
-    if(!current()||!chosen)return;
-    // Overview is a short digest. Timeline retains every numeric/coverage
-    // fact, even if the model chooses to emphasize only one side or topic.
-    state.order=scope==="timeline"?[...chosen,...state.defaults.filter(id=>!chosen.includes(id))]:chosen;
-    state.mode="ai";insightRender(scope);
-    status.textContent="The local model chose the order; the values and text remain record-based.";
+    status.textContent="Connecting recorded clinical facts…";
+    const topics=await aiValidatedCompletion(engine,messages,
+      raw=>insightValidate(raw,catalog),current,status,120);
+    if(!current()||!topics)return;
+    state.synthesis=topics;state.mode="ai";insightRender(scope);
+    status.textContent="Local AI selected evidence-linked discussion topics. Values and source details come from your record.";
   }catch(error){
     if(!current())return;
     console.warn("HealthLens local AI:",aiFailureMessage(error));
-    state.mode="fallback";state.order=state.defaults.slice();insightRender(scope);
+    state.mode="fallback";state.order=state.defaults.slice();state.synthesis=[];insightRender(scope);
     status.textContent=aiFailureMessage(error)+" The record-based explanation remains available.";
   }finally{
     aiBusy=false;aiJobScope="";aiProgressStatusId="ai-status";aiJobIsCurrent=()=>false;updateAIButton();

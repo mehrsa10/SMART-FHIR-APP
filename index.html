@@ -15,7 +15,7 @@
         document.getElementById("auth-gate").hidden=false;
         document.getElementById("auth-loading").hidden=true;
         document.getElementById("error").hidden=false;
-        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 4.1 files were uploaded, then refresh.";
+        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 4.2 files were uploaded, then refresh.";
         document.getElementById("auth-actions").hidden=false;
       }
     },{once:true});
@@ -29,7 +29,7 @@
           document.getElementById("record").hidden = true;
           document.getElementById("auth-loading").hidden = true;
           document.getElementById("error").hidden = false;
-          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 4.1 files have been uploaded.";
+          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 4.2 files have been uploaded.";
           document.getElementById("auth-actions").hidden = false;
         }
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", report, {once:true});
@@ -37,14 +37,15 @@
       }
     }, true);
   </script>
-  <link rel="stylesheet" href="styles.css?v=4.1.0" data-healthlens-asset="styles">
+  <link rel="stylesheet" href="styles.css?v=4.2.0" data-healthlens-asset="styles">
   <script defer src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.2/bundle/fhir-client.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-  <script defer src="timeline.js?v=4.1.0" data-healthlens-asset="timeline.js"></script>
-  <script defer src="dashboard.js?v=4.1.0" data-healthlens-asset="dashboard.js"></script>
-  <script defer src="visit.js?v=4.1.0" data-healthlens-asset="visit.js"></script>
-  <script defer src="insights.js?v=4.1.0" data-healthlens-asset="insights.js"></script>
-  <script defer src="app.js?v=4.1.0" data-healthlens-asset="app.js"></script>
+  <script defer src="timeline.js?v=4.2.0" data-healthlens-asset="timeline.js"></script>
+  <script defer src="dashboard.js?v=4.2.0" data-healthlens-asset="dashboard.js"></script>
+  <script defer src="visit.js?v=4.2.0" data-healthlens-asset="visit.js"></script>
+  <script defer src="grounding.js?v=4.2.0" data-healthlens-asset="grounding.js"></script>
+  <script defer src="insights.js?v=4.2.0" data-healthlens-asset="insights.js"></script>
+  <script defer src="app.js?v=4.2.0" data-healthlens-asset="app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#auth-gate">Skip to content</a>
@@ -113,7 +114,7 @@
         <dl class="steps">
           <div><dt>Connect</dt><dd>Choose a fictional patient in the SMART Health IT sandbox.</dd></div>
           <div><dt>Review</dt><dd>Read recent tests, check which data returned, and see items worth clarifying.</dd></div>
-          <div><dt>Prepare</dt><dd>Collect record-based questions and optionally organize them with local AI.</dd></div>
+          <div><dt>Prepare</dt><dd>Collect record-based questions and optionally create personalized discussion topics with local AI.</dd></div>
         </dl>
       </section>
       <section id="demo" class="demo-section">
@@ -182,8 +183,8 @@
                 <p class="small muted">Values rounded for readability. Discussion topics, not a diagnosis or assessment of urgency.</p>
                 <div class="insight-ai-controls">
                   <label class="checkbox-row"><input id="overview-ai-consent" type="checkbox"> Enable local AI for this fictional patient (all workspace pages).</label>
-                  <p class="small muted">The model runs on this device after a download; it sees topic categories, not raw records.</p>
-                  <button id="overview-ai-generate" type="button" class="button secondary" disabled>Organize highlights</button>
+                  <p class="small muted">The local model reads a selected digest of clinical facts, not your identity or personal notes.</p>
+                  <button id="overview-ai-generate" type="button" class="button secondary" disabled>Explain my record</button>
                   <p id="overview-ai-status" class="small muted" role="status" aria-live="polite"></p>
                 </div>
               </div>
@@ -278,8 +279,8 @@
                 <p class="small muted">Values rounded for readability; exact values are in the history. A recorded difference does not establish clinical significance.</p>
                 <div id="timeline-ai-options" class="insight-ai-controls">
                   <label class="checkbox-row"><input id="timeline-ai-consent" type="checkbox"> Enable local AI for this fictional patient (all workspace pages).</label>
-                  <p class="small muted">The model organizes verified facts on this device. Exact dates and values stay out of its prompt.</p>
-                  <button id="timeline-ai-generate" type="button" class="button secondary" disabled>Organize explanation</button>
+                  <p class="small muted">The local model reads selected charted values, dates, and source reference information.</p>
+                  <button id="timeline-ai-generate" type="button" class="button secondary" disabled>Explain these results</button>
                   <p id="timeline-ai-status" class="small muted" role="status" aria-live="polite"></p>
                 </div>
               </div>
@@ -377,16 +378,16 @@
               <details id="ai-visit" class="visit-extra-section visit-inner-details">
                 <summary>Optional local AI</summary>
                 <div class="visit-ai-content">
-                  <p class="small muted">Your questions are ready without AI. The local model can suggest an order based on your focus; you decide whether to use it.</p>
+                  <p class="small muted">Your questions are ready without AI. Generate more personalized questions using your recorded conditions, medications and results. Review before adding them.</p>
                   <label for="ai-focus" class="visit-field-label">Focus of your visit</label>
                   <select id="ai-focus">
                     <option value="general">General record review</option><option value="accuracy">Record accuracy and missing information</option><option value="medications">Medication review</option><option value="results">Historical test results</option>
                   </select>
                   <label class="checkbox-row"><input id="ai-synthetic" type="checkbox"> Use optional local AI for this fictional patient (all workspace pages).</label>
-                  <button id="generate-ai-plan" class="button primary" type="button" disabled>Suggest an AI order</button>
+                  <button id="generate-ai-plan" class="button primary" type="button" disabled>Generate personalized questions</button>
                   <p id="ai-status" class="muted small" role="status" aria-live="polite"></p>
-                  <p class="small muted">The model runs on your device using WebGPU after a first-use download. Only topic and evidence categories enter its prompt; not raw records, personal questions, exact values or dates.</p>
-                  <div id="ai-output" hidden><h3 id="ai-plan-title"></h3><p id="ai-plan-opening" class="ai-opening"></p><ol id="ai-plan-questions"></ol><p id="ai-fallback-note" class="small" hidden></p><div class="actions"><button id="visit-apply-ai" class="button primary" type="button" hidden>Add &amp; prioritize suggestions</button><button id="copy-ai-plan" class="button secondary" type="button">Copy suggestions</button></div><p id="ai-copy-status" role="status" class="muted small"></p></div>
+                  <p class="small muted">The model runs on this device using WebGPU after a download. It receives selected clinical names, values, dates, source flags and structured prescription details. Personal questions, identity fields and narrative notes are excluded. See Privacy &amp; Data to inspect the last prepared context.</p>
+                  <div id="ai-output" hidden><h3 id="ai-plan-title"></h3><p id="ai-plan-opening" class="ai-opening"></p><ol id="ai-plan-questions"></ol><p id="ai-fallback-note" class="small" hidden></p><div class="actions"><button id="visit-apply-ai" class="button primary" type="button" hidden>Add to my questions</button><button id="copy-ai-plan" class="button secondary" type="button">Copy suggestions</button></div><p id="ai-copy-status" role="status" class="muted small"></p></div>
                 </div>
               </details>
             </div>
@@ -399,6 +400,25 @@
           <h2>Connected data</h2>
           <dl class="settings-list"><div><dt>Source</dt><dd>SMART Health IT R4 sandbox · fictional patient data</dd></div><div><dt>Access</dt><dd>Read-only patient-scoped requests. This application does not modify the connected record.</dd></div><div><dt>Requested resource scopes</dt><dd>Patient, Condition, AllergyIntolerance, MedicationRequest, Immunization and Observation (read). Also requests launch/patient, openid and fhirUser.</dd></div><div><dt>Local AI</dt><dd id="privacy-ai-state">Not opted in. The model is optional and runs locally in supported browsers.</dd></div><div><dt>Sharing</dt><dd>A SMART Health Link is created only when requested. The encrypted summary is hosted by a public demo server.</dd></div></dl>
           <div class="actions"><button id="manage-ai" class="button secondary" type="button">Manage AI consent</button><button id="privacy-signout" class="button secondary" type="button">Sign out</button></div>
+        </section>
+        <section class="panel content-panel privacy-panel ai-privacy-panel">
+          <h2>What local AI can see</h2>
+          <label class="checkbox-row"><input id="privacy-ai-consent" type="checkbox"> Enable local AI for this fictional patient (all workspace pages).</label>
+          <p class="muted small">Only for fictional SMART sandbox records, after you opt in and request generation. Each page sends a limited clinical digest to the model running in your browser, not the complete FHIR record.</p>
+          <dl class="settings-list">
+            <div><dt>Overview and visit preparation</dt><dd>Selected condition, medication, allergy and immunization labels and statuses; available clinical dates, structured dose/route/timing, comparable test readings, source flags and reference intervals; record completeness categories.</dd></div>
+            <div><dt>Health Timeline</dt><dd>Up to eight charted readings per selected series, including endpoints if available, actual values and dates, source flags and supported reference information. Filters determine the included series.</dd></div>
+            <div><dt>Excluded from prompts</dt><dd>Patient names and direct identity fields, birth dates, resource IDs, addresses, authentication tokens, full FHIR resources, narrative notes, free-text prescription directions and questions you type. Clinical labels and dates may still be sensitive; this is not a de-identification system.</dd></div>
+            <div><dt>Model and connection</dt><dd>Qwen2.5 0.5B through WebLLM. A first-use model download contacts external model/library hosts; prompts run in the browser, not a paid inference API. No clinical data is intentionally sent to those hosts. This prototype is not approved for real patient records.</dd></div>
+            <div><dt>Generated content</dt><dd>The model selects and connects allowed evidence and discussion intents. HealthLens fills in record facts and questions from that selection. This cannot assess diagnosis, clinical urgency, causation, or treatment.</dd></div>
+          </dl>
+          <p id="ai-prompt-scope" class="small muted" role="status">No local AI request in this consent session.</p>
+          <details id="ai-prompt-details" class="visit-inner-details" hidden>
+            <summary>Inspect clinical context prepared for the model</summary>
+            <pre id="ai-prompt-preview" class="ai-prompt-preview" tabindex="0"></pre>
+          </details>
+          <p class="small muted">Consent can be withdrawn on any AI page. It clears current AI previews and unapplied suggestions; questions already added to your agenda are kept until removed or you sign out. Model files can remain cached by the browser.</p>
+          <p class="small muted">HealthLens build 4.2</p>
         </section>
       </section>
       <footer class="workspace-footer">HealthLens · Synthetic-data prototype. For record review and visit preparation, not diagnosis or treatment.</footer>
