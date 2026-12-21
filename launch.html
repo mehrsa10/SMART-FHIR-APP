@@ -1,11 +1,16 @@
+// To obtain authorized access to medical data, this page uses the SMART on FHIR protocol to redirect the user to a SMART sandbox for patient sign-in. 
+// After sign-in, the sandbox redirects back to index.html with an access token in the URL fragment. 
+
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in | SMART Patient App</title>
-  <script src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.1/bundle/fhir-client.js"></script>
+  <title>Sign in | HealthLens </title>
+  // importing the fhir-client library from jsdelivr CDN
+  <script src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.2/bundle/fhir-client.js"></script>
 </head>
+
 <body>
   <main>
     <h1>Starting patient sign-in…</h1>
