@@ -273,7 +273,7 @@ select,input[type=search],textarea{max-width:100%;min-height:44px;border:1px sol
 
 /* Sprint 3.1 — calm two-step visit flow and sign-in gate.
    Existing HealthLens tokens, no new dependency. */
-:root{--healthlens-release:4.0}
+:root{--healthlens-release:4.1}
 .auth-gate{min-height:100vh;display:grid;place-items:center;padding:28px}
 .auth-card{width:min(100%,440px);padding:32px;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);display:grid;gap:16px}
 .auth-card h1{font-size:26px;line-height:1.2}

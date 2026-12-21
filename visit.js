@@ -1,4 +1,4 @@
-const VISIT_RELEASE="4.0";
+const VISIT_RELEASE="4.1";
 // Sprint 3 — evidence-first visit preparation. All state is in this page session.
 // No data requests, medical thresholds, diagnosis, risk scores or treatment advice.
 const VISIT_DEFAULT_OPENING="I would like to review my record and clarify my questions during my visit.";

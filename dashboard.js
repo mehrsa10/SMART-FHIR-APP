@@ -1,4 +1,4 @@
-const DASHBOARD_RELEASE="4.0";
+const DASHBOARD_RELEASE="4.1";
 // Sprint 1 UI layer. No FHIR requests, AI prompts, or clinical thresholds here.
 const VIEW_NAMES = { overview: "Overview", timeline: "Health Timeline", visit: "Visit Preparation", privacy: "Privacy & Data" };
 

@@ -9,7 +9,7 @@ var activeShareLink = "";
 const SESSION_MARKER = "healthlens-connected";
 
 // AI stays optional; the original app never waits for a model download.
-const AI_MODEL = "Qwen2.5-1.5B-Instruct-q4f32_1-MLC";
+const AI_MODEL = "Qwen2.5-0.5B-Instruct-q4f32_1-MLC";
 const WEBLLM_MODULE = "https://esm.run/@mlc-ai/web-llm@0.2.89";
 let aiEnginePromise = null;
 let aiCandidates = [];
@@ -33,12 +33,12 @@ function startHealthLens() {
   window.healthLensBootStarted=true;
   if(window.healthLensAssetFailed)return;
   // Detect an old stylesheet or visit module even when its URL returned 200.
-  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="4.0";
-  const modulesReady=typeof TIMELINE_RELEASE!=="undefined"&&TIMELINE_RELEASE==="4.0"&&
-    typeof DASHBOARD_RELEASE!=="undefined"&&DASHBOARD_RELEASE==="4.0"&&
-    typeof VISIT_RELEASE!=="undefined"&&VISIT_RELEASE==="4.0"&&
-    typeof INSIGHT_RELEASE!=="undefined"&&INSIGHT_RELEASE==="4.0";
-  if(!styleReady||!modulesReady||typeof visitSetEditing!=="function"||typeof insightInitialize!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 4 files, then refresh.");return;}
+  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="4.1";
+  const modulesReady=typeof TIMELINE_RELEASE!=="undefined"&&TIMELINE_RELEASE==="4.1"&&
+    typeof DASHBOARD_RELEASE!=="undefined"&&DASHBOARD_RELEASE==="4.1"&&
+    typeof VISIT_RELEASE!=="undefined"&&VISIT_RELEASE==="4.1"&&
+    typeof INSIGHT_RELEASE!=="undefined"&&INSIGHT_RELEASE==="4.1";
+  if(!styleReady||!modulesReady||typeof visitSetEditing!=="function"||typeof insightInitialize!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 4.1 files, then refresh.");return;}
   let expectedSession=cameBackFromAuth;
   try { expectedSession=expectedSession||sessionStorage.getItem(SESSION_MARKER)==="1"; } catch (_) {}
   document.getElementById("auth-title").textContent=expectedSession?"Connecting your health record":"Opening HealthLens";
@@ -808,19 +808,54 @@ function resetAIOutput() {
   }
 }
 
+// Fixed error categories keep the diagnosis useful without exposing raw FHIR,
+// model output, library exceptions, or network URLs in the patient interface.
+function aiFailure(code) {
+  const error=new Error(code);
+  error.healthLensAICode=code;
+  return error;
+}
+function aiFailureMessage(error) {
+  const messages={
+    WEBGPU_UNAVAILABLE:"WebGPU is unavailable in this browser. Try a current Chrome or Edge browser on a supported device.",
+    GPU_ADAPTER_UNAVAILABLE:"The browser could not access a compatible GPU. Check browser graphics acceleration and try again.",
+    MODULE_LOAD_FAILED:"The AI library could not download. Check your connection or any content blockers and retry.",
+    MODEL_NOT_REGISTERED:"The pinned AI library does not contain the configured model.",
+    MODEL_LOAD_FAILED:"The local model could not download or initialize. Check your connection, available device memory and storage, then retry.",
+    INFERENCE_FAILED:"The model loaded, but local inference failed. Reload the page before trying again.",
+    INVALID_OUTPUT:"The model ran, but did not return supported topic IDs after two attempts."
+  };
+  const code=error?.healthLensAICode;
+  const safeCode=Object.prototype.hasOwnProperty.call(messages,code)?code:"INFERENCE_FAILED";
+  return messages[safeCode]+" ("+safeCode+")";
+}
 async function getAIEngine() {
-  // Cache the initialized engine, so generating a new plan does not
-  // download and initialize the model again during the same session.
-  if (!navigator.gpu) throw new Error("WebGPU is unavailable");
+  if (!navigator.gpu) throw aiFailure("WEBGPU_UNAVAILABLE");
   if (!aiEnginePromise) {
     aiEnginePromise = (async () => {
-      const webllm = await import(WEBLLM_MODULE);
-      return webllm.CreateMLCEngine(AI_MODEL, {
-        initProgressCallback: report => {
-          const status = document.getElementById(aiProgressStatusId);
-          if(aiBusy&&aiJobIsCurrent())status.textContent = report.text || "Loading the local model…";
-        }
-      });
+      let adapter;
+      try { adapter=await navigator.gpu.requestAdapter(); }
+      catch (_) { throw aiFailure("GPU_ADAPTER_UNAVAILABLE"); }
+      if(!adapter) throw aiFailure("GPU_ADAPTER_UNAVAILABLE");
+      let webllm;
+      try { webllm=await import(WEBLLM_MODULE); }
+      catch (_) { throw aiFailure("MODULE_LOAD_FAILED"); }
+      if(typeof webllm.CreateMLCEngine!=="function")throw aiFailure("MODULE_LOAD_FAILED");
+      if(Array.isArray(webllm.prebuiltAppConfig?.model_list)&&
+         !webllm.prebuiltAppConfig.model_list.some(entry=>entry.model_id===AI_MODEL)){
+        throw aiFailure("MODEL_NOT_REGISTERED");
+      }
+      try {
+        return await webllm.CreateMLCEngine(AI_MODEL, {
+          initProgressCallback: report => {
+            const status = document.getElementById(aiProgressStatusId);
+            if(aiBusy&&aiJobIsCurrent()){
+              const progress=Number.isFinite(report.progress)? " ("+Math.round(report.progress*100)+"%)":"";
+              status.textContent="Downloading and preparing the local model"+progress+"…";
+            }
+          }
+        });
+      } catch (_) { throw aiFailure("MODEL_LOAD_FAILED"); }
     })().catch(error => {
       aiEnginePromise = null;
       throw error;
@@ -829,6 +864,44 @@ async function getAIEngine() {
   return aiEnginePromise;
 }
 
+// Plain comma-separated opaque IDs avoid the JSON grammar engine and
+// reduce the generation workload. The same strict membership checks apply.
+function aiPlainIds(raw,allowed,max) {
+  if(typeof raw!=="string"||raw.length>2000)return null;
+  const text=raw.trim();
+  if(!/^[a-z][0-9]+(?:\s*,\s*[a-z][0-9]+)*$/i.test(text))return null;
+  const ids=text.split(",").map(id=>id.trim());
+  if(ids.length>max||new Set(ids).size!==ids.length||ids.some(id=>!allowed.has(id)))return null;
+  return ids;
+}
+function aiUnwrapJSON(raw) {
+  if(typeof raw!=="string"||raw.length>2000)throw aiFailure("INVALID_OUTPUT");
+  const text=raw.trim();
+  // Accept one exact fenced JSON object, never arbitrary surrounding prose.
+  const fenced=text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return JSON.parse(fenced?fenced[1]:text);
+}
+async function aiValidatedCompletion(engine,messages,validate,current,status,maxTokens=100) {
+  for(let attempt=0;attempt<2;attempt++){
+    if(!current())return null;
+    if(attempt)status.textContent="The model returned an unsupported answer. Retrying once…";
+    let response;
+    try {
+      response=await engine.chat.completions.create({
+        messages:attempt?messages.map((message,index)=>index===0?{...message,content:message.content+" Remember: choose valid IDs only, separated by commas."}:message):messages,
+        temperature:attempt?0.2:0.1,max_tokens:maxTokens,stream:false
+      });
+    } catch (_) {
+      // Reinitialize a possibly broken engine on the next explicit retry.
+      aiEnginePromise=null;
+      throw aiFailure("INFERENCE_FAILED");
+    }
+    if(!current())return null;
+    try { return validate(response.choices?.[0]?.message?.content); }
+    catch (_) { /* retry once, without providing previous generated content */ }
+  }
+  throw aiFailure("INVALID_OUTPUT");
+}
 function buildAIMessages(candidates, focus) {
   // Local model sees only enum-like metadata and opaque IDs, no raw FHIR
   // text, names, specific medications, exact dates, values or personal notes.
@@ -839,7 +912,7 @@ function buildAIMessages(candidates, focus) {
     evidence_priority:c.rank, recency_order:c.topic==="results"?recency.indexOf(c)+1:undefined
   }));
   return [
-    {role:"system",content:"Select 1 to 4 distinct topic IDs from the supplied options, ordered for the chosen visit focus. Source flags do not establish urgency. Prefer the focus and a varied agenda. Never diagnose or invent questions. Return JSON only: {\"question_ids\":[\"v1\"],\"opening_statement\":\"I would like to review my record and clarify my questions.\"}. Use only allowed IDs. The opening must be a neutral general sentence."},
+    {role:"system",content:"Select 1 to 4 distinct topic IDs, in preferred order, from the supplied options for the chosen visit focus. Source flags do not establish urgency. Prefer the focus and a varied agenda. Never diagnose or invent questions. Return ONLY the IDs separated by commas, for example "+options.slice(0,2).map(option=>option.id).join(",")+". No text, JSON or explanation."},
     {role:"user",content:JSON.stringify({visit_focus:focus,eligible_topics:options})}
   ];
 }
@@ -870,12 +943,13 @@ function safeOpening(text) {
 }
 
 function validateAIPlan(raw, candidates) {
-  const parsed = JSON.parse(raw);
+  const byId = new Map(candidates.map(item => [item.id, item]));
+  const plain=aiPlainIds(raw,new Set(byId.keys()),4);
+  const parsed = plain ? {question_ids:plain} : aiUnwrapJSON(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Invalid model output");
   }
   const ids = parsed.question_ids;
-  const byId = new Map(candidates.map(item => [item.id, item]));
   if (!Array.isArray(ids) || !ids.length || ids.length > 4 ||
       new Set(ids).size !== ids.length ||
       ids.some(id => typeof id !== "string" || !byId.has(id))) {
@@ -919,25 +993,17 @@ async function generateAIVisitPlan() {
     const engine = await getAIEngine();
     if(!current())return;
     status.textContent = "Generating your visit plan…";
-    const response = await engine.chat.completions.create({
-      messages: buildAIMessages(candidates, focus),
-      temperature: 0.2,
-      max_tokens: 220,
-      stream: false,
-      response_format: { type: "json_object" }
-    });
-
-    if(!current())return;
-    const content = response.choices?.[0]?.message?.content;
-    const plan = validateAIPlan(content, candidates);
+    const plan=await aiValidatedCompletion(engine,buildAIMessages(candidates,focus),
+      raw=>validateAIPlan(raw,candidates),current,status,100);
+    if(!current()||!plan)return;
     renderAIPlan(plan);
     status.textContent = "Local AI selected verified topics. Review the proposed order before applying it.";
   } catch (error) {
     // Never pretend rule-based output was produced by an AI model.
-    console.warn("Local AI unavailable or returned an invalid plan:", error);
     if(!current())return;
+    console.warn("HealthLens local AI:",aiFailureMessage(error));
     renderAIPlan(makeFallbackPlan(candidates));
-    status.textContent = "Local AI could not complete a valid plan. Showing rule-based suggestions; your agenda is unchanged.";
+    status.textContent = aiFailureMessage(error)+" Your rule-based suggestions and agenda are still available.";
   } finally {
     aiBusy = false;aiJobScope="";aiProgressStatusId="ai-status";aiJobIsCurrent=()=>false;
     updateAIButton();
@@ -966,7 +1032,7 @@ function renderAIPlan(plan) {
   const note = document.getElementById("ai-fallback-note");
   note.hidden = !plan.openingFallback;
   note.textContent = plan.openingFallback
-    ? "The AI selected the questions; the opening uses approved wording because its draft did not pass validation."
+    ? "The model organized the questions; the opening uses standard wording."
     : "";
   document.getElementById("ai-copy-status").textContent = "";
   document.getElementById("ai-output").hidden = false;

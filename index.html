@@ -15,7 +15,7 @@
         document.getElementById("auth-gate").hidden=false;
         document.getElementById("auth-loading").hidden=true;
         document.getElementById("error").hidden=false;
-        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 4 files were uploaded, then refresh.";
+        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 4.1 files were uploaded, then refresh.";
         document.getElementById("auth-actions").hidden=false;
       }
     },{once:true});
@@ -29,7 +29,7 @@
           document.getElementById("record").hidden = true;
           document.getElementById("auth-loading").hidden = true;
           document.getElementById("error").hidden = false;
-          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 4 files have been uploaded.";
+          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 4.1 files have been uploaded.";
           document.getElementById("auth-actions").hidden = false;
         }
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", report, {once:true});
@@ -37,14 +37,14 @@
       }
     }, true);
   </script>
-  <link rel="stylesheet" href="styles.css?v=4.0.0" data-healthlens-asset="styles">
+  <link rel="stylesheet" href="styles.css?v=4.1.0" data-healthlens-asset="styles">
   <script defer src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.2/bundle/fhir-client.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-  <script defer src="timeline.js?v=4.0.0" data-healthlens-asset="timeline.js"></script>
-  <script defer src="dashboard.js?v=4.0.0" data-healthlens-asset="dashboard.js"></script>
-  <script defer src="visit.js?v=4.0.0" data-healthlens-asset="visit.js"></script>
-  <script defer src="insights.js?v=4.0.0" data-healthlens-asset="insights.js"></script>
-  <script defer src="app.js?v=4.0.0" data-healthlens-asset="app.js"></script>
+  <script defer src="timeline.js?v=4.1.0" data-healthlens-asset="timeline.js"></script>
+  <script defer src="dashboard.js?v=4.1.0" data-healthlens-asset="dashboard.js"></script>
+  <script defer src="visit.js?v=4.1.0" data-healthlens-asset="visit.js"></script>
+  <script defer src="insights.js?v=4.1.0" data-healthlens-asset="insights.js"></script>
+  <script defer src="app.js?v=4.1.0" data-healthlens-asset="app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#auth-gate">Skip to content</a>
@@ -179,7 +179,7 @@
                 <p id="overview-insight-partial" class="small muted" hidden></p>
                 <p id="overview-ai-focus-note" class="insight-focus-note" hidden></p>
                 <ul id="overview-insight-list" class="insight-facts"></ul>
-                <p class="small muted">Discussion topics, not a diagnosis or assessment of urgency.</p>
+                <p class="small muted">Values rounded for readability. Discussion topics, not a diagnosis or assessment of urgency.</p>
                 <div class="insight-ai-controls">
                   <label class="checkbox-row"><input id="overview-ai-consent" type="checkbox"> Enable local AI for this fictional patient (all workspace pages).</label>
                   <p class="small muted">The model runs on this device after a download; it sees topic categories, not raw records.</p>
@@ -275,7 +275,7 @@
                 <p id="timeline-insight-mode" class="insight-mode small muted">Record-based explanation</p>
                 <p id="timeline-ai-focus-note" class="insight-focus-note" hidden></p>
                 <ul id="timeline-insight-list" class="insight-facts"></ul>
-                <p class="small muted">Only the selected dates and coded unit are compared. A recorded difference does not establish clinical significance.</p>
+                <p class="small muted">Values rounded for readability; exact values are in the history. A recorded difference does not establish clinical significance.</p>
                 <div id="timeline-ai-options" class="insight-ai-controls">
                   <label class="checkbox-row"><input id="timeline-ai-consent" type="checkbox"> Enable local AI for this fictional patient (all workspace pages).</label>
                   <p class="small muted">The model organizes verified facts on this device. Exact dates and values stay out of its prompt.</p>

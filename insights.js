@@ -1,7 +1,7 @@
 // Sprint 4: contextual, source-grounded explanations. The model can select
 // and order approved fact IDs; only the UI joins them to local record values.
 // No clinical threshold, diagnosis, predicted risk, or medication advice.
-const INSIGHT_RELEASE="4.0";
+const INSIGHT_RELEASE="4.1";
 const insightState={
   consentRevision:0,
   overview:{revision:0,key:null,items:[],defaults:[],available:false,mode:"record",order:[]},
@@ -47,7 +47,7 @@ function insightOverviewFacts(candidates){
     const text=c.comparisons?.length?
       c.comparisons.map(comp=>insightComparisonText(comp)).join(" "):
       c.evidence;
-    return {id:"o"+(i+1),candidateId:c.id,title:c.source,text,category:insightCategory(c.category||c.topic),
+    return {id:"o"+(i+1),candidateId:c.id,title:insightFriendlyName(c.source),text,category:insightCategory(c.category||c.topic),
       type,reason:c.topic==="results"?"":insightReviewReason(c.source),rank:i};
   });
   const initial=new Set(visitDefaultIds(candidates));
@@ -55,22 +55,35 @@ function insightOverviewFacts(candidates){
   for(const item of items){if(defaults.length>=Math.min(3,items.length))break;if(!defaults.includes(item))defaults.push(item);}
   return {items,defaults:defaults.map(c=>c.id)};
 }
+function insightFriendlyName(name){
+  return /^Pain severity - 0-10 verbal numeric rating/i.test(name)?"Pain severity (0–10)":name;
+}
+function insightNumber(value){
+  const n=Number(value);
+  if(n!==0&&Math.abs(n)<0.01)return n.toPrecision(2);
+  return n.toLocaleString("en-CA",{maximumFractionDigits:2,useGrouping:false});
+}
+function insightUnit(q){
+  return q.system==="http://unitsofmeasure.org"&&q.code==="{score}"?"score":timelineUnitLabel(q);
+}
 function insightQuantity(row){
   const q=row.value.valueQuantity;
-  return timelineDisplayNumber(q.value)+" "+timelineUnitLabel(q);
+  return insightNumber(q.value)+" "+insightUnit(q);
 }
 function insightDeltaText(delta,row){
   const q=row.value.valueQuantity;
-  const unit=q.system==="http://unitsofmeasure.org"&&q.code==="%"?"percentage points":timelineUnitLabel(q);
-  return timelineDisplayNumber(Math.abs(delta))+" "+unit;
+  const unit=q.system==="http://unitsofmeasure.org"&&q.code==="%"?"percentage points":
+    q.system==="http://unitsofmeasure.org"&&q.code==="{score}"?"points":insightUnit(q);
+  return (Math.abs(delta)<0.01?"less than 0.01":insightNumber(Math.abs(delta)))+" "+unit;
 }
 function insightComparisonText(comp){
   const {latest,previous,delta,flags}=comp;
   const side=latest.bpSide?(latest.bpSide==="systolic"?"Systolic: ":"Diastolic: "):"";
-  let text=side+"The latest included reading was "+insightQuantity(latest)+" on "+timelineFormatDate(latest.rawDate)+".";
+  let text=side+insightQuantity(latest)+" ("+timelineFormatDate(latest.rawDate)+").";
   if(previous&&delta!==null){
-    text+=" The earlier reading was "+insightQuantity(previous)+" on "+timelineFormatDate(previous.rawDate)+".";
-    text+=delta===0?" The two readings have the same value.":" The later value is "+insightDeltaText(delta,latest)+(delta>0?" higher.":" lower.");
+    text=side+insightQuantity(latest)+" ("+timelineFormatDate(latest.rawDate)+"), previously "+
+      insightQuantity(previous)+" ("+timelineFormatDate(previous.rawDate)+").";
+    text+=delta===0?" The two readings have the same value.":" "+insightDeltaText(delta,latest)+(delta>0?" higher.":" lower.");
   }
   if(flags?.length)text+=" The source recorded a flag: "+flags.join(", ")+".";
   return text;
@@ -84,7 +97,7 @@ function insightTimelineFacts(group,rows,points,lines,band){
     if(!line.rows.length)continue;
     const data=line.rows,latest=data[data.length-1];
     const tied=data.length>1&&data[data.length-2].time===latest.time;
-    const name=group.isBloodPressure?line.label:group.displayName;
+    const name=group.isBloodPressure?line.label:insightFriendlyName(group.displayName);
     if(tied){
       add(name,"More than one charted reading shares the latest time. Review the individual entries in the history; an unambiguous latest value cannot be selected.","coverage");
       continue;
@@ -104,7 +117,7 @@ function insightTimelineFacts(group,rows,points,lines,band){
   if(!points.length){
     add("No chartable values","No finalized, fully dated numeric readings with compatible coded units can be charted in this selection. The history contains the matching source entries.","coverage");
   }else if(band){
-    add("Reference information","The source returned the same reference interval for all charted readings: "+timelineDisplayNumber(band.low)+"–"+timelineDisplayNumber(band.high)+" "+band.unit+". It is shown on the chart. The interval is not an individualized target.","reference_context");
+    add("Reference information","The source returned the same reference interval for all charted readings: "+insightNumber(band.low)+"–"+insightNumber(band.high)+" "+band.unit+". It is shown on the chart. The interval is not an individualized target.","reference_context");
   }else if(rows.some(r=>r.value.referenceRange?.length)){
     add("Reference information","Reference information is available for some entries, but a shared chart interval is not supported. Read the source references for each result in the history.","reference_context");
   }else{
@@ -229,14 +242,16 @@ function insightMessages(scope,items){
   }));
   const purpose=scope==="overview"?"Select up to three useful record-review topics, preferably a mixture of measurement facts and record review.":"Choose up to three facts to explain first; prioritize the recorded measurement comparison over general context. All remaining facts remain visible.";
   return [
-    {role:"system",content:purpose+" This is a synthetic patient record-review demonstration, not clinical advice. Do not infer severity, urgency, diagnosis or treatment. Return JSON only with one key fact_ids containing 1 to 3 distinct IDs from the supplied list, in preferred order. Do not write new facts."},
+    {role:"system",content:purpose+" This is a synthetic patient record-review demonstration, not clinical advice. Do not infer severity, urgency, diagnosis or treatment. Return ONLY 1 to 3 distinct IDs from the supplied list, in preferred order, separated by commas. For example: "+choices.slice(0,2).map(choice=>choice.id).join(",")+". No text, JSON or explanation."},
     {role:"user",content:JSON.stringify({page:scope,available_facts:choices})}
   ];
 }
 function insightValidate(raw,items){
   if(typeof raw!=="string"||raw.length>2000)throw Error("Invalid insight output");
-  const parsed=JSON.parse(raw),ids=parsed?.fact_ids;
   const allowed=new Set(items.map(c=>c.id));
+  const plain=aiPlainIds(raw,allowed,3);
+  if(plain)return plain;
+  const parsed=aiUnwrapJSON(raw),ids=parsed?.fact_ids;
   if(!parsed||Array.isArray(parsed)||Object.keys(parsed).length!==1||!Array.isArray(ids)||!ids.length||
     ids.length>3||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=="string"||!allowed.has(id)))throw Error("Unsupported fact IDs");
   return ids.slice();
@@ -254,21 +269,19 @@ async function generateContextInsight(scope){
     const engine=await getAIEngine();
     if(!current())return;
     status.textContent="Organizing verified record facts…";
-    const response=await engine.chat.completions.create({
-      messages:insightMessages(scope,items),temperature:0.1,max_tokens:100,stream:false,
-      response_format:{type:"json_object"}
-    });
-    if(!current())return;
-    const chosen=insightValidate(response.choices?.[0]?.message?.content,items);
+    const chosen=await aiValidatedCompletion(engine,insightMessages(scope,items),
+      raw=>insightValidate(raw,items),current,status);
+    if(!current()||!chosen)return;
     // Overview is a short digest. Timeline retains every numeric/coverage
     // fact, even if the model chooses to emphasize only one side or topic.
     state.order=scope==="timeline"?[...chosen,...state.defaults.filter(id=>!chosen.includes(id))]:chosen;
     state.mode="ai";insightRender(scope);
     status.textContent="The local model chose the order; the values and text remain record-based.";
-  }catch(_){
+  }catch(error){
     if(!current())return;
+    console.warn("HealthLens local AI:",aiFailureMessage(error));
     state.mode="fallback";state.order=state.defaults.slice();insightRender(scope);
-    status.textContent="Local AI could not complete a valid explanation. The record-based explanation is still available.";
+    status.textContent=aiFailureMessage(error)+" The record-based explanation remains available.";
   }finally{
     aiBusy=false;aiJobScope="";aiProgressStatusId="ai-status";aiJobIsCurrent=()=>false;updateAIButton();
   }
