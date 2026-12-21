@@ -3,6 +3,10 @@ var params = new URLSearchParams(location.search);
 var cameBackFromAuth = params.has("code") || params.has("error") || params.has("state");
 var summary = null;
 var visitQuestions = [];
+var shareGeneration = 0;
+var shareBusy = false;
+var activeShareLink = "";
+const SESSION_MARKER = "healthlens-connected";
 
 // AI stays optional; the original app never waits for a model download.
 const AI_MODEL = "Qwen2.5-1.5B-Instruct-q4f32_1-MLC";
@@ -20,50 +24,78 @@ const RECORD_SECTIONS = [
   { key: "results", resource: "Observation", label: "Observations" }
 ];
 
-initializeWorkspace();
-visitInitialize();
-if (cameBackFromAuth) document.getElementById("auth-loading").hidden = false;
+// Keep both landing and workspace hidden until session resolution.
+// A new session opens the public landing; callback/resume opens the workspace.
+function startHealthLens() {
+  window.healthLensBootStarted=true;
+  if(window.healthLensAssetFailed)return;
+  // Detect an old stylesheet or visit module even when its URL returned 200.
+  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="3.1";
+  if(!styleReady||typeof visitSetEditing!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 3.1 files, then refresh.");return;}
+  let expectedSession=cameBackFromAuth;
+  try { expectedSession=expectedSession||sessionStorage.getItem(SESSION_MARKER)==="1"; } catch (_) {}
+  document.getElementById("auth-title").textContent=expectedSession?"Connecting your health record":"Opening HealthLens";
+  document.getElementById("auth-loading").textContent=expectedSession?"Retrieving your sandbox record…":"Checking your connection…";
+  document.getElementById("auth-loading").hidden=false;
+  try { initializeWorkspace(); visitInitialize(); }
+  catch (_) { showError(); return; }
+  if (!window.FHIR) { showError(); return; }
+  Promise.resolve().then(()=>FHIR.oauth2.ready()).then(client=>{
+    document.getElementById("auth-title").textContent="Connecting your health record";
+    document.getElementById("auth-loading").textContent="Retrieving your sandbox record…";
+    return loadSummary(client).then(showSummary).catch(()=>showError());
+  },()=>{
+    if(expectedSession)showError();
+    else showLanding();
+  }).catch(()=>showError());
+}
 
-Promise.resolve().then(() => {
-  if (!window.FHIR) throw new Error("The SMART client library could not load. Check your connection and reload.");
-  return FHIR.oauth2.ready();
-})
-  .then(function (client) {
-    // Report data or rendering errors even when an authorized session
-    // is resumed without a fresh authorization code.
-    return loadSummary(client).then(showSummary).catch(showError);
-  })
-  .catch(function (error) {
-    if (cameBackFromAuth || !window.FHIR) showError(error);
-  }).finally(() => { document.getElementById("auth-loading").hidden = true; });
+function showLanding() {
+  document.documentElement?.setAttribute("data-healthlens-ready","");
+  document.getElementById("auth-gate").hidden=true;
+  document.getElementById("record").hidden=true;
+  document.getElementById("signed-out").hidden=false;
+  document.querySelector(".skip-link").href="#main-content";
+}
+
+function returnHome() {
+  try { sessionStorage.clear(); } catch (_) {}
+  location.href="./";
+}
 
 document.getElementById("sign-out").addEventListener("click", function (event) {
   event.preventDefault();
-  sessionStorage.clear();
-  location.href = "./";
+  returnHome();
 });
 
-document.getElementById("share").addEventListener("click", function () {
+document.getElementById("auth-home").addEventListener("click", event=>{event.preventDefault();returnHome();});
+document.getElementById("share").addEventListener("click", async function () {
+  if(shareBusy||activeShareLink)return;
   if (!summary || hasUnavailableSections(summary)) {
     document.getElementById("share-status").textContent =
       "Sharing is unavailable until all requested record sections can be retrieved.";
     return;
   }
-  createHealthLink(summary).catch(function (error) {
-    document.getElementById("share-status").textContent = error.message || String(error);
-  });
-});
-
-document.getElementById("copy-questions").addEventListener("click", async function () {
-  const status = document.getElementById("copy-status");
-  if (!visitQuestions.length) return;
-  try {
-    await navigator.clipboard.writeText(visitQuestions.map((q, i) =>
-      (i + 1) + ". " + q).join("\n"));
-    status.textContent = "Questions copied.";
-  } catch (error) {
-    status.textContent = "Could not copy automatically. Select and copy the questions above.";
+  const generation=shareGeneration;
+  shareBusy=true;
+  this.disabled=true;
+  this.textContent="Creating health link…";
+  try { await createHealthLink(summary,generation); }
+  catch (_) {
+    if(generation===shareGeneration)document.getElementById("share-status").textContent="Could not create the health link. Please try again.";
+  } finally {
+    if(generation===shareGeneration){
+      shareBusy=false;
+      this.textContent="Create health link";
+      this.disabled=!!activeShareLink||!summary||hasUnavailableSections(summary);
+    }
   }
+});
+document.getElementById("copy-share-link").addEventListener("click", async function () {
+  const status=document.getElementById("share-copy-status");
+  if(!activeShareLink)return;
+  try{await navigator.clipboard.writeText(activeShareLink);status.textContent="Health link copied. Share it only with your intended recipient.";}
+  catch(_){const box=document.getElementById("share-link");box.focus();box.select?.();status.textContent="Select and copy the link above.";}
 });
 
 document.getElementById("ai-synthetic").addEventListener("change", function () {
@@ -73,6 +105,7 @@ document.getElementById("ai-synthetic").addEventListener("change", function () {
 document.getElementById("ai-focus").addEventListener("change", function () { resetAIOutput(); updateAIButton(); });
 document.getElementById("generate-ai-plan").addEventListener("click", generateAIVisitPlan);
 document.getElementById("copy-ai-plan").addEventListener("click", copyAIPlan);
+startHealthLens();
 
 // The sandbox does not implement Patient/$summary. These reads are the
 // sections of an International Patient Summary, scoped to the signed-in patient.
@@ -132,7 +165,7 @@ function search(client, type, patientId) {
 
 function showSummary(data) {
   document.getElementById("signed-out").hidden = true;
-  document.getElementById("record").hidden = false;
+  document.getElementById("record").hidden = true;
   var patient = data.patient;
   document.getElementById("identity").textContent = [
     formatName(patient),
@@ -148,14 +181,19 @@ function showSummary(data) {
   renderRecordReview(data);
   renderDashboard(data);
   visitLoad(data);
-  openCurrentView();
-
-  const partial = hasUnavailableSections(data);
-  document.getElementById("share").disabled = partial;
-  if (partial) {
-    document.getElementById("share-status").textContent =
-      "Sharing paused: one or more requested record sections could not be retrieved.";
+  resetShare(data);
+  // Go straight to Overview on callback. Preserve the SMART client's own
+  // URL/session handling (path, query parameters and history state).
+  if(cameBackFromAuth){
+    history.replaceState(history.state,"","#overview");
   }
+  openCurrentView();
+  try { sessionStorage.setItem(SESSION_MARKER,"1"); } catch (_) {}
+  document.documentElement?.setAttribute("data-healthlens-ready","");
+  document.getElementById("auth-gate").hidden=true;
+  document.getElementById("auth-loading").hidden=true;
+  document.getElementById("record").hidden=false;
+  if(location.hash==="#timeline")timelineOnView();
 }
 
 function fillList(id, items, label, status) {
@@ -184,7 +222,35 @@ function fillList(id, items, label, status) {
 // SMART Health Link: encrypt the IPS, host it on the public SHL demo API,
 // then put that short manifest URL in the link. Spec:
 // https://hl7.org/fhir/uv/smart-health-cards-and-links/links-specification.html
-async function createHealthLink(data) {
+function resetShare(data) {
+  shareGeneration++;shareBusy=false;activeShareLink="";
+  const partial=hasUnavailableSections(data);
+  const button=document.getElementById("share");
+  button.hidden=false;button.disabled=partial;button.textContent="Create health link";
+  document.getElementById("share-result").hidden=true;
+  document.getElementById("share-link").hidden=true;
+  document.getElementById("share-link").value="";
+  document.getElementById("qr").textContent="";
+  document.getElementById("qr").style.display="none";
+  document.getElementById("copy-share-link").disabled=true;
+  document.getElementById("share-copy-status").textContent="";
+  document.getElementById("share-status").textContent=partial?"Sharing unavailable: some record sections could not be retrieved. Reconnect to try again.":"";
+}
+
+function showShareResult(viewer,generation) {
+  if(generation!==shareGeneration)return;
+  activeShareLink=viewer;
+  const box=document.getElementById("share-link");
+  box.value=viewer;box.hidden=false;
+  document.getElementById("share-result").hidden=false;
+  document.getElementById("share").hidden=true;
+  document.getElementById("copy-share-link").disabled=false;
+  const status=document.getElementById("share-status");
+  try{drawQr(viewer);status.textContent="Your health link is ready.";}
+  catch(_){document.getElementById("qr").textContent="";document.getElementById("qr").style.display="none";status.textContent="Your health link is ready to copy. QR code is unavailable.";}
+}
+
+async function createHealthLink(data,generation=shareGeneration) {
   var status = document.getElementById("share-status");
   status.textContent = "Encrypting the summary…";
   var jose = await import("https://cdn.jsdelivr.net/npm/jose@4.15.5/+esm");
@@ -195,6 +261,7 @@ async function createHealthLink(data) {
     .setProtectedHeader({ alg: "dir", enc: "A256GCM", cty: "application/fhir+json" })
     .encrypt(keyBytes);
 
+  if(generation!==shareGeneration)return;
   status.textContent = "Hosting the encrypted file…";
   var created = await fetch("https://api.vaxx.link/api/shl", {
     method: "POST",
@@ -203,6 +270,7 @@ async function createHealthLink(data) {
   });
   if (!created.ok) throw new Error("Could not create a health link (" + created.status + ").");
   var shl = await created.json();
+  if(generation!==shareGeneration)return;
   var uploaded = await fetch("https://api.vaxx.link/api/shl/" + encodeURIComponent(shl.id) + "/file", {
     method: "POST",
     headers: {
@@ -221,11 +289,7 @@ async function createHealthLink(data) {
   var shlink = "shlink:/" + base64url(JSON.stringify(payload));
   var viewer = "https://viewer.tcpdev.org/shlink.html#" + shlink;
 
-  var box = document.getElementById("share-link");
-  box.hidden = false;
-  box.value = viewer;
-  await drawQr(viewer);
-  status.textContent = "Scan this code, or copy the link.";
+  showShareResult(viewer,generation);
 }
 
 function drawQr(text) {
@@ -688,20 +752,6 @@ function renderRecordReview(data) {
     findings.appendChild(li);
   });
   visitQuestions = review.questions;
-  const questions = document.getElementById("visit-questions");
-  questions.textContent = "";
-  if (!visitQuestions.length) {
-    const li = document.createElement("li");
-    li.textContent = "No record-specific questions generated by these checks.";
-    questions.appendChild(li);
-  }
-  visitQuestions.forEach(question => {
-    const li = document.createElement("li");
-    li.textContent = question;
-    questions.appendChild(li);
-  });
-  document.getElementById("copy-questions").disabled = !visitQuestions.length;
-  document.getElementById("copy-status").textContent = "";
   // Sprint 3 builds the grounded AI shortlist after timeline data is loaded.
 }
 
@@ -960,8 +1010,16 @@ function base64url(value) {
   return btoa(binary).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-function showError(error) {
-  var node = document.getElementById(document.getElementById("record").hidden ? "error" : "record-error");
-  node.hidden = false;
-  node.textContent = (error && error.message) || String(error);
+function showError(message) {
+  // Do not display OAuth error payloads or a partially initialized dashboard.
+  document.getElementById("record").hidden=true;
+  document.getElementById("signed-out").hidden=true;
+  document.getElementById("auth-gate").hidden=false;
+  document.getElementById("auth-title").textContent="Connection unavailable";
+  document.getElementById("auth-loading").hidden=true;
+  document.getElementById("auth-actions").hidden=false;
+  const node=document.getElementById("error");
+  node.hidden=false;
+  node.textContent=typeof message==="string"?message:"We couldn't open your health record. Reconnect or refresh after checking that all HealthLens files have been uploaded.";
+  document.querySelector(".skip-link").href="#auth-gate";
 }

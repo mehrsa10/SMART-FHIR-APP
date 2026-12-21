@@ -5,7 +5,7 @@ function initializeWorkspace() {
   initializeTimeline();
   document.querySelector(".skip-link").addEventListener("click", event => {
     event.preventDefault();
-    const target = document.getElementById(document.getElementById("record").hidden ? "main-content" : "workspace-content");
+    const target = document.getElementById(!document.getElementById("auth-gate").hidden ? "auth-gate" : document.getElementById("record").hidden ? "main-content" : "workspace-content");
     target.focus();
     target.scrollIntoView({block:"start"});
   });
@@ -25,6 +25,8 @@ function initializeWorkspace() {
   document.getElementById("manage-ai").addEventListener("click", () => {
     history.pushState(null, "", "#visit");
     openCurrentView();
+    document.getElementById("visit-extras").open=true;
+    document.getElementById("ai-visit").open=true;
     document.getElementById("ai-synthetic").focus();
     document.getElementById("ai-visit").scrollIntoView({block:"start"});
   });

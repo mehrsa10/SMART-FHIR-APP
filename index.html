@@ -5,17 +5,59 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#F6F7F3">
   <title>HealthLens | Your health record</title>
-  <link rel="stylesheet" href="styles.css">
+  <!-- Hide inactive screens before even the external stylesheet has loaded. -->
+  <style>[hidden]{display:none!important}html:not([data-healthlens-ready]) #record,html:not([data-healthlens-ready]) #signed-out{display:none!important}</style>
+  <script>
+    // Report missing release files instead of opening a half-rendered workspace.
+    document.addEventListener("DOMContentLoaded",function(){
+      if(!window.healthLensBootStarted){
+        window.healthLensAssetFailed=true;
+        document.getElementById("auth-gate").hidden=false;
+        document.getElementById("auth-loading").hidden=true;
+        document.getElementById("error").hidden=false;
+        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 3.1 files were uploaded, then refresh.";
+        document.getElementById("auth-actions").hidden=false;
+      }
+    },{once:true});
+    window.addEventListener("error", function (event) {
+      var asset = event.target;
+      if (asset && asset.dataset && asset.dataset.healthlensAsset) {
+        window.healthLensAssetFailed = true;
+        function report() {
+          document.getElementById("auth-gate").hidden = false;
+          document.getElementById("signed-out").hidden = true;
+          document.getElementById("record").hidden = true;
+          document.getElementById("auth-loading").hidden = true;
+          document.getElementById("error").hidden = false;
+          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 3.1 files have been uploaded.";
+          document.getElementById("auth-actions").hidden = false;
+        }
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", report, {once:true});
+        else report();
+      }
+    }, true);
+  </script>
+  <link rel="stylesheet" href="styles.css?v=3.1.0" data-healthlens-asset="styles">
   <script defer src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.2/bundle/fhir-client.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-  <script defer src="timeline.js"></script>
-  <script defer src="dashboard.js"></script>
-  <script defer src="visit.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="timeline.js?v=3.1.0" data-healthlens-asset="timeline.js"></script>
+  <script defer src="dashboard.js?v=3.1.0" data-healthlens-asset="dashboard.js"></script>
+  <script defer src="visit.js?v=3.1.0" data-healthlens-asset="visit.js"></script>
+  <script defer src="app.js?v=3.1.0" data-healthlens-asset="app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#main-content">Skip to content</a>
-  <section id="signed-out" class="landing">
+  <a class="skip-link" href="#auth-gate">Skip to content</a>
+  <main id="auth-gate" class="auth-gate" tabindex="-1" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>HealthLens<span class="brand-period">.</span></div>
+      <h1 id="auth-title">Opening HealthLens</h1>
+      <p id="auth-loading" role="status" class="muted">Checking your connection…</p>
+      <div id="error" class="notice error" role="alert" hidden></div>
+      <div id="auth-actions" class="actions" hidden><a class="button primary" href="./launch.html?v=2">Connect again</a><a id="auth-home" class="button secondary" href="./">Return to home</a></div>
+      <noscript><p>Enable JavaScript to open HealthLens.</p></noscript>
+    </div>
+  </main>
+  <section id="signed-out" class="landing" hidden>
     <header class="landing-header">
       <a class="brand" href="./" aria-label="HealthLens home"><span class="brand-mark" aria-hidden="true"></span>HealthLens<span class="brand-period">.</span></a>
       <nav aria-label="Landing navigation">
@@ -24,8 +66,6 @@
       </nav>
     </header>
     <main id="main-content" class="landing-main" tabindex="-1">
-      <div id="error" class="error notice" role="alert" hidden></div>
-      <p id="auth-loading" class="notice muted" role="status" hidden>Connecting to your sandbox record…</p>
       <section class="hero">
         <div class="hero-copy">
           <p class="demo-label"><span class="status-dot"></span> SMART on FHIR sandbox</p>
@@ -237,80 +277,94 @@
         </div>
       </section>
       <section id="view-visit" data-view="visit" hidden aria-labelledby="visit-title">
-        <header class="page-heading"><div><h1 id="visit-title">Visit Preparation</h1><p class="muted">Review what HealthLens found, decide what matters, and take your questions to your appointment.</p></div></header>
-        <div class="visit-layout">
-          <div class="overview-main">
-            <section class="panel visit-agenda-panel" aria-labelledby="agenda-title">
-              <div class="panel-heading"><div><h2 id="agenda-title">Your visit agenda</h2><p id="visit-agenda-count" class="small muted"></p></div><button id="visit-reset" type="button" class="button secondary">Restore suggestions</button></div>
-              <div class="visit-agenda-intro">
-                <p class="small muted">Record-based suggestions use the latest finalized dated results returned, recorded changes, source flags and record-review findings. They are not ranked by clinical urgency. Edit, reorder or remove any question.</p>
-                <label for="visit-opening" class="visit-field-label">Opening statement</label>
-                <textarea id="visit-opening" rows="2" maxlength="500"></textarea>
-              </div>
-              <ol id="visit-agenda" class="visit-agenda"></ol>
-              <p id="visit-agenda-empty" class="empty muted" hidden>Your agenda is empty. Add suggested topics or write your own question.</p>
-              <div class="visit-personal-entry">
-                <label for="visit-personal" class="visit-field-label">What else would you like to discuss?</label>
-                <textarea id="visit-personal" rows="2" maxlength="500" placeholder="Write a question for your clinician"></textarea>
-                <button id="visit-add-personal" type="button" class="button secondary">Add my question</button>
-              </div>
+        <header class="page-heading visit-page-heading">
+          <div><h1 id="visit-title">Get ready for your visit</h1><p>Bring a few questions to your appointment and share your record with your clinician.</p></div>
+        </header>
+        <div class="visit-flow">
+          <section class="panel visit-agenda-panel" aria-labelledby="agenda-title">
+            <div class="visit-section-header">
+              <div class="visit-step-label">Step 1 of 2</div>
+              <h2 id="agenda-title">Your questions</h2>
+              <p class="muted">We've prepared a starting list based on your record. Keep what matters to you.</p>
+              <p id="visit-agenda-count" class="small muted"></p>
+            </div>
+            <ol id="visit-agenda" class="visit-agenda"></ol>
+            <p id="visit-agenda-empty" class="empty muted" hidden>No suggested questions are available, or you've removed them. You can still add your own.</p>
+            <div class="visit-main-actions">
+              <button id="visit-copy-agenda" class="button primary" type="button" disabled>Copy questions</button>
+              <button id="visit-edit-toggle" class="button secondary" type="button" aria-expanded="false" aria-controls="visit-edit-tools">Customize questions</button>
               <p id="visit-agenda-status" class="small muted visit-feedback" role="status" aria-live="polite"></p>
-            </section>
-            <section class="panel" aria-labelledby="visit-suggestions-title">
-              <div class="panel-heading"><div><h2 id="visit-suggestions-title">Other topics from your record</h2><p class="small muted">Add a topic if it matters to you.</p></div></div>
-              <ul id="visit-suggestions" class="visit-suggestions"></ul>
-              <p id="visit-more-empty" class="empty muted">No other suggested topics.</p>
-              <div class="visit-more-wrap"><button id="visit-show-more" class="button secondary" type="button" hidden>Show more topics</button></div>
-            </section>
-            <section class="panel content-panel timeline-visit-selection" aria-labelledby="visit-selection-title">
-              <h2 id="visit-selection-title">Selected measurements</h2>
-              <p class="muted small">Readings you selected in Health Timeline are included in your visit brief, alongside your agenda. They are not AI recommendations.</p>
-              <p id="visit-selected-empty" class="muted">No measurements selected yet.</p>
-              <ul id="visit-selected-results" class="visit-selected-results"></ul>
-              <div class="actions"><a class="button secondary" href="#timeline" data-view-link="timeline">Browse measurements</a><button type="button" id="visit-copy-results" class="button secondary" disabled>Copy selected results</button><button type="button" id="visit-clear-results" class="button secondary" disabled>Clear selection</button></div>
-              <p id="visit-selection-status" class="small muted" role="status"></p>
-            </section>
-            <details class="panel visit-record-questions">
-              <summary>Original record-review questions</summary>
-              <div class="content-panel">
-                <ul id="visit-questions" class="question-list"></ul>
-                <button id="copy-questions" class="button secondary" type="button">Copy original questions</button>
-                <p id="copy-status" role="status" class="small muted"></p>
+            </div>
+            <div id="visit-edit-tools" class="visit-edit-tools" hidden>
+              <div class="visit-personal-entry">
+                <label for="visit-opening" class="visit-field-label">Opening statement (optional)</label>
+                <textarea id="visit-opening" rows="2" maxlength="500"></textarea>
+                <label for="visit-personal" class="visit-field-label">Add your own question</label>
+                <textarea id="visit-personal" rows="2" maxlength="500" placeholder="What would you like to discuss?"></textarea>
+                <button id="visit-add-personal" type="button" class="button secondary">Add question</button>
               </div>
-            </details>
-          </div>
-          <aside class="visit-rail">
-            <section id="ai-visit" class="panel content-panel" aria-labelledby="ai-title">
-              <h2 id="ai-title">Organize with local AI</h2>
-              <p class="small muted">The agenda is ready without AI. Let the local model suggest which verified topics to put first, based on your focus and record evidence types.</p>
-              <label for="ai-focus" class="visit-field-label">Focus of your visit</label>
-              <select id="ai-focus">
-                <option value="general">General record review</option><option value="accuracy">Record accuracy and missing information</option><option value="medications">Medication review</option><option value="results">Historical test results</option>
-              </select>
-              <label class="checkbox-row"><input id="ai-synthetic" type="checkbox"> I am using a fictional SMART sandbox patient and agree to use local AI.</label>
-              <button id="generate-ai-plan" class="button primary" type="button" disabled>Suggest an AI order</button>
-              <p id="ai-status" class="muted small" role="status" aria-live="polite"></p>
-              <p class="small muted">Model downloads on first use; inference runs on your device using WebGPU. No paid AI API. Only non-identifying evidence categories and allowed topic IDs enter the prompt, not raw records or personal questions.</p>
-              <div id="ai-output" hidden><h3 id="ai-plan-title"></h3><p id="ai-plan-opening" class="ai-opening"></p><ol id="ai-plan-questions"></ol><p id="ai-fallback-note" class="small" hidden></p><div class="actions"><button id="visit-apply-ai" class="button primary" type="button" hidden>Add &amp; prioritize suggestions</button><button id="copy-ai-plan" class="button secondary" type="button">Copy suggestions</button></div><p id="ai-copy-status" role="status" class="muted small"></p></div>
-            </section>
-            <section class="panel content-panel visit-brief-panel">
-              <h2>Visit brief</h2>
-              <p class="small muted">Your edited agenda, recorded evidence, and selected readings. Preview before sharing. The brief stays on this device unless you copy, print or share it yourself.</p>
-              <div class="visit-brief-actions"><button id="visit-copy-brief" type="button" class="button primary" disabled>Copy visit brief</button><button id="visit-print-brief" type="button" class="button secondary" disabled>Print / Save PDF</button></div>
-              <p id="visit-copy-feedback" class="small muted" role="status"></p>
-              <details class="visit-preview"><summary>Preview your brief</summary><pre id="visit-brief-preview" tabindex="0"></pre></details>
-            </section>
-            <details class="panel visit-record-questions">
-              <summary>Share full record (SMART Health Link)</summary>
-              <div class="content-panel">
-                <p class="muted small">Separate from your visit brief. Shares the full summary via an encrypted file on the public SHL demo server. Synthetic records only; share only with intended recipients.</p>
-                <button id="share" class="button secondary" type="button">Create health link</button>
-                <p id="share-status" class="muted small" role="status"></p>
-                <textarea id="share-link" hidden readonly aria-label="Shareable SMART Health Link"></textarea>
+              <details class="visit-inner-details">
+                <summary>More suggested questions</summary>
+                <ul id="visit-suggestions" class="visit-suggestions"></ul>
+                <p id="visit-more-empty" class="empty muted">No other suggested topics.</p>
+                <div class="visit-more-wrap"><button id="visit-show-more" class="button secondary" type="button" hidden>Show more topics</button></div>
+              </details>
+              <div class="visit-edit-footer"><button id="visit-reset" type="button" class="button secondary">Restore suggestions</button><button id="visit-edit-done" type="button" class="button primary">Done</button></div>
+            </div>
+            <p class="visit-section-note small muted">These are record-based discussion points, not diagnoses or clinical urgency assessments.</p>
+          </section>
+          <section class="panel visit-share-panel" aria-labelledby="visit-share-title">
+            <div class="visit-section-header">
+              <div class="visit-step-label">Step 2 of 2</div>
+              <h2 id="visit-share-title">Share your health record</h2>
+              <p>Give your clinician a SMART Health Link they can open, or show them a QR code at your appointment.</p>
+            </div>
+            <div class="visit-share-body">
+              <p class="small muted">This link contains your retrieved health summary, not your visit questions. It hosts the encrypted summary on a public demo server. Anyone with the link can access it. Use fictional sandbox records only and share only with your intended recipient.</p>
+              <button id="share" class="button primary" type="button" disabled>Create health link</button>
+              <p id="share-status" class="small muted" role="status" aria-live="polite"></p>
+              <div id="share-result" class="visit-share-result" hidden>
                 <div id="qr" aria-label="QR code for the SMART Health Link"></div>
+                <div class="visit-share-link-box">
+                  <label for="share-link" class="visit-field-label">Your SMART Health Link</label>
+                  <textarea id="share-link" readonly aria-label="Shareable SMART Health Link" rows="3" hidden></textarea>
+                  <button id="copy-share-link" type="button" class="button primary" disabled>Copy health link</button>
+                  <p id="share-copy-status" class="small muted" role="status" aria-live="polite"></p>
+                </div>
               </div>
-            </details>
-          </aside>
+            </div>
+          </section>
+          <details id="visit-extras" class="panel visit-extras">
+            <summary>More visit options</summary>
+            <div class="visit-extras-body">
+              <section class="visit-extra-section" aria-labelledby="visit-brief-title">
+                <h3 id="visit-brief-title">Visit brief &amp; selected readings</h3>
+                <p class="small muted">Keep a local copy of your questions, record evidence and any readings you selected in Health Timeline.</p>
+                <p id="visit-selected-empty" class="muted small">No measurements selected yet.</p>
+                <ul id="visit-selected-results" class="visit-selected-results"></ul>
+                <div class="actions"><a class="text-link" href="#timeline" data-view-link="timeline">Browse measurements</a><button type="button" id="visit-copy-results" class="button secondary" disabled>Copy selected results</button><button type="button" id="visit-clear-results" class="button secondary" disabled>Clear selection</button></div>
+                <p id="visit-selection-status" class="small muted" role="status"></p>
+                <div class="actions visit-brief-actions"><button id="visit-copy-brief" type="button" class="button secondary" disabled>Copy visit brief</button><button id="visit-print-brief" type="button" class="button secondary" disabled>Print / Save PDF</button></div>
+                <p id="visit-copy-feedback" class="small muted" role="status"></p>
+                <details class="visit-preview"><summary>Preview your brief</summary><pre id="visit-brief-preview" tabindex="0"></pre></details>
+              </section>
+              <details id="ai-visit" class="visit-extra-section visit-inner-details">
+                <summary>Optional local AI</summary>
+                <div class="visit-ai-content">
+                  <p class="small muted">Your questions are ready without AI. The local model can suggest an order based on your focus; you decide whether to use it.</p>
+                  <label for="ai-focus" class="visit-field-label">Focus of your visit</label>
+                  <select id="ai-focus">
+                    <option value="general">General record review</option><option value="accuracy">Record accuracy and missing information</option><option value="medications">Medication review</option><option value="results">Historical test results</option>
+                  </select>
+                  <label class="checkbox-row"><input id="ai-synthetic" type="checkbox"> I am using a fictional SMART sandbox patient and agree to use local AI.</label>
+                  <button id="generate-ai-plan" class="button primary" type="button" disabled>Suggest an AI order</button>
+                  <p id="ai-status" class="muted small" role="status" aria-live="polite"></p>
+                  <p class="small muted">The model runs on your device using WebGPU after a first-use download. No raw records or personal questions enter its prompt.</p>
+                  <div id="ai-output" hidden><h3 id="ai-plan-title"></h3><p id="ai-plan-opening" class="ai-opening"></p><ol id="ai-plan-questions"></ol><p id="ai-fallback-note" class="small" hidden></p><div class="actions"><button id="visit-apply-ai" class="button primary" type="button" hidden>Add &amp; prioritize suggestions</button><button id="copy-ai-plan" class="button secondary" type="button">Copy suggestions</button></div><p id="ai-copy-status" role="status" class="muted small"></p></div>
+                </div>
+              </details>
+            </div>
+          </details>
         </div>
       </section>
       <section id="view-privacy" data-view="privacy" hidden aria-labelledby="privacy-title">

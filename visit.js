@@ -1,7 +1,7 @@
 // Sprint 3 — evidence-first visit preparation. All state is in this page session.
 // No data requests, medical thresholds, diagnosis, risk scores or treatment advice.
 const VISIT_DEFAULT_OPENING="I would like to review my record and clarify my questions during my visit.";
-const visitState={data:null,candidates:[],entries:[],nextPersonal:1,opening:VISIT_DEFAULT_OPENING,showMore:false,revision:0};
+const visitState={data:null,candidates:[],entries:[],nextPersonal:1,opening:VISIT_DEFAULT_OPENING,showMore:false,editing:false,revision:0};
 const vv=id=>document.getElementById(id);
 const vn=(tag,text,className)=>timelineNode(tag,text,className);
 const VISIT_FLAGS={H:"High",L:"Low",HH:"Critical high",LL:"Critical low",A:"Abnormal",AA:"Critical abnormal"};
@@ -79,6 +79,10 @@ function visitDefaultIds(candidates){
   return candidates.filter(c=>chosen.includes(c)).map(c=>c.id);
 }
 function visitInitialize(){
+  vv("visit-edit-toggle").addEventListener("click",()=>visitSetEditing(!visitState.editing));
+  vv("visit-edit-done").addEventListener("click",()=>{visitSetEditing(false);vv("visit-edit-toggle").focus();});
+  vv("visit-copy-agenda").addEventListener("click",visitCopyAgenda);
+
   vv("visit-add-personal").addEventListener("click",visitAddPersonal);
   vv("visit-opening").addEventListener("input",()=>{visitState.opening=vv("visit-opening").value;visitRefreshBrief();});
   vv("visit-show-more").addEventListener("click",()=>{visitState.showMore=!visitState.showMore;visitRenderSuggestions();});
@@ -98,7 +102,8 @@ function visitLoad(data){
   visitState.revision++;
   document.body?.classList?.remove("visit-printing");
   visitState.data=data;visitState.candidates=visitBuildCandidates(data,timelineState.groups);
-  visitState.nextPersonal=1;visitState.opening=VISIT_DEFAULT_OPENING;visitState.showMore=false;
+  visitState.nextPersonal=1;visitState.opening=VISIT_DEFAULT_OPENING;visitState.showMore=false;visitState.editing=false;
+  vv("visit-extras").open=false;vv("ai-visit").open=false;
   vv("visit-opening").value=visitState.opening;vv("visit-personal").value="";vv("visit-copy-feedback").textContent="";
   vv("visit-agenda-status").textContent="";
   // Local model sees a shortlist with generic topic/evidence metadata only.
@@ -190,27 +195,53 @@ function visitEvidence(c,withLink=true){
   if(c.groupKey&&withLink)section.append(visitButton("View measurement history →",()=>visitOpenHistory(c.groupKey),"visit-link"));
   return section;
 }
+function visitSetEditing(editing){
+  visitState.editing=!!editing;visitRender();
+}
 function visitRender(){
   const box=vv("visit-agenda");box.replaceChildren();
+  const editing=visitState.editing;
+  vv("visit-edit-tools").hidden=!editing;
+  vv("visit-edit-toggle").setAttribute("aria-expanded",String(editing));
+  vv("visit-edit-toggle").textContent=editing?"Finish customizing":"Customize questions";
   for(const [index,entry] of visitState.entries.entries()){
     const c=visitState.candidates.find(x=>x.id===entry.id);
-    const li=vn("li",null,"visit-agenda-item"),head=vn("div",null,"visit-agenda-item-head");
-    head.append(vn("span",c?c.kind+" · "+c.source:"Your question","visit-topic-type"));
-    const tools=vn("div",null,"visit-item-tools");
-    const up=visitButton("↑",()=>visitMove(entry.id,-1),"visit-icon-button");
-    const down=visitButton("↓",()=>visitMove(entry.id,1),"visit-icon-button");
-    up.disabled=index===0;down.disabled=index===visitState.entries.length-1;
-    up.setAttribute("aria-label","Move question "+(index+1)+" up");down.setAttribute("aria-label","Move question "+(index+1)+" down");
-    const remove=visitButton("Remove",()=>visitRemove(entry.id),"visit-icon-button");
-    remove.setAttribute("aria-label","Remove question "+(index+1));
-    tools.append(up,down,remove);head.append(tools);li.append(head);
-    const edit=vn("textarea",null,"visit-question-edit");edit.id="visit-topic-"+entry.id;edit.rows=2;edit.maxLength=500;
-    edit.value=entry.question;edit.setAttribute("aria-label","Edit question "+(index+1));
-    edit.addEventListener("input",()=>{entry.question=edit.value;visitRefreshBrief();});
-    li.append(edit);if(c)li.append(visitEvidence(c));box.append(li);
+    const li=vn("li",null,"visit-agenda-item"),number=vn("span",String(index+1),"visit-question-number");
+    number.setAttribute("aria-hidden","true");
+    const content=vn("div",null,"visit-question-content");
+    if(editing){
+      const tools=vn("div",null,"visit-item-tools");
+      const up=visitButton("↑",()=>visitMove(entry.id,-1),"visit-icon-button");
+      const down=visitButton("↓",()=>visitMove(entry.id,1),"visit-icon-button");
+      up.disabled=index===0;down.disabled=index===visitState.entries.length-1;
+      up.setAttribute("aria-label","Move question "+(index+1)+" up");down.setAttribute("aria-label","Move question "+(index+1)+" down");
+      const remove=visitButton("Remove",()=>visitRemove(entry.id),"visit-icon-button");
+      remove.setAttribute("aria-label","Remove question "+(index+1));
+      tools.append(up,down,remove);content.append(tools);
+      const edit=vn("textarea",null,"visit-question-edit");edit.id="visit-topic-"+entry.id;edit.rows=2;edit.maxLength=500;
+      edit.value=entry.question;edit.setAttribute("aria-label","Edit question "+(index+1));
+      edit.addEventListener("input",()=>{entry.question=edit.value;visitRefreshBrief();});
+      content.append(edit);
+    }else{
+      content.append(vn("p",entry.question.trim()||"Empty question — customize to edit or remove.","visit-question-text"));
+    }
+    if(c){
+      const evidence=vn("details",null,"visit-why");
+      const disclosure=vn("summary","Why this question?");disclosure.setAttribute("aria-label","Why question "+(index+1)+"?");
+      evidence.append(disclosure,visitEvidence(c));
+      content.append(evidence);
+    }else content.append(vn("p","Your own question","small muted"));
+    li.append(number,content);box.append(li);
   }
   vv("visit-agenda-empty").hidden=!!visitState.entries.length;
   visitRenderSuggestions();visitRefreshBrief();
+}
+async function visitCopyAgenda(){
+  const questions=visitState.entries.filter(e=>e.question.trim()).map(e=>e.question.trim());
+  if(!questions.length)return;
+  const text=questions.map((q,i)=>(i+1)+". "+q).join("\n");
+  try{await navigator.clipboard.writeText(text);vv("visit-agenda-status").textContent="Your questions are copied. Bring them to your appointment.";}
+  catch(_){vv("visit-agenda-status").textContent="Could not copy automatically. Select the questions to copy them, or use the visit brief under More visit options.";}
 }
 function visitRenderSuggestions(){
   const others=visitState.candidates.filter(c=>!visitState.entries.some(e=>e.id===c.id));
@@ -240,6 +271,9 @@ function visitApplyAI(){
   visitState.entries=[...chosen,...entries.filter(e=>!chosen.some(c=>c.id===e.id))];
   if(visitState.opening===VISIT_DEFAULT_OPENING){visitState.opening=plan.opening;vv("visit-opening").value=plan.opening;}
   visitRender();vv("visit-agenda-status").textContent="AI suggestions added and moved first; existing questions and edits kept.";
+  vv("visit-extras").open=false;
+  vv("visit-edit-toggle").focus();
+  vv("agenda-title").scrollIntoView({block:"start"});
 }
 function visitBriefText(){
   if(!visitState.data)return "";
@@ -269,11 +303,12 @@ function visitBriefText(){
 function visitRefreshBrief(){
   if(!visitState.data)return;
   const count=visitState.entries.filter(e=>e.question.trim()).length;
-  vv("visit-agenda-count").textContent=count+" "+(count===1?"question":"questions")+" · "+timelineState.selected.size+" selected "+(timelineState.selected.size===1?"reading":"readings");
+  vv("visit-agenda-count").textContent=count+" "+(count===1?"question":"questions")+(timelineState.selected.size?" · "+timelineState.selected.size+" selected "+(timelineState.selected.size===1?"reading":"readings"):"");
   vv("question-count").textContent=count+" "+(count===1?"question":"questions")+" in your suggested visit agenda.";
   const text=visitBriefText();
   vv("visit-brief-preview").textContent=text;
   vv("visit-print-document").textContent=text;
+  vv("visit-copy-agenda").disabled=!count;
   vv("visit-copy-brief").disabled=!count&&!timelineState.selected.size;
   vv("visit-print-brief").disabled=!count&&!timelineState.selected.size;
 }
