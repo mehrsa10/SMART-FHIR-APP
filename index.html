@@ -16,6 +16,10 @@
     .error { color: #8a1f1f; }
     .muted { color: #444; }
     #qr { display: none; margin-top: 0.75rem; }
+    #results > li { margin: 0.5rem 0; }
+    #results summary { cursor: pointer; font-weight: 600; padding: 0.25rem 0; }
+    #results details > ul { margin-top: 0.25rem; }
+    #results details > ul > li { margin-bottom: 0.3rem; }
   </style>
 </head>
 <body>
@@ -25,7 +29,7 @@
     <section id="signed-out">
       <p>Sign in as the patient. This app builds an International Patient Summary from your sandbox record, then a SMART Health Link you can scan.</p>
       <ul>
-        <li><a href="./launch.html">Sign in</a></li>
+        <li><a href="./launch.html?v=2">Sign in</a></li>
         <li><a href="./health.html">Health check</a></li>
       </ul>
     </section>
@@ -42,12 +46,12 @@
       <ul id="medications"></ul>
       <h2>Immunizations</h2>
       <ul id="immunizations"></ul>
-      <h2>Results</h2>
+      <h2 id="results-heading">Results</h2>
       <ul id="results"></ul>
 
       <section>
         <h2>SMART Health Link</h2>
-        <p class="muted">Creates a SMART Health Link and hosts the encrypted summary on the public SHL demo server so you can scan right away.</p>
+        <p class="muted">Creates a SMART Health Link and hosts the encrypted summary on the public SHL demo server. Use synthetic sandbox records only; only share the link with its intended recipients.</p>
         <p><button id="share" type="button">Create health link</button></p>
         <p id="share-status" class="muted"></p>
         <textarea id="share-link" hidden readonly></textarea>
@@ -65,8 +69,11 @@
     var summary = null;
 
     FHIR.oauth2.ready()
-      .then(loadSummary)
-      .then(showSummary)
+      .then(function (client) {
+        // Report data or rendering errors even when an authorized session
+        // is resumed without a fresh authorization code.
+        return loadSummary(client).then(showSummary).catch(showError);
+      })
       .catch(function (error) {
         if (cameBackFromAuth) showError(error);
       });
@@ -136,7 +143,7 @@
       fillList("allergies", data.allergies, function (item) { return codeText(item.code); });
       fillList("medications", data.medications, medicationName);
       fillList("immunizations", data.immunizations, function (item) { return codeText(item.vaccineCode); });
-      fillList("results", data.results, resultLine);
+      renderObservationGroups(data.results);
     }
 
     function fillList(id, items, label) {
@@ -282,60 +289,146 @@
         || "Medication";
     }
 
+    // Use the clinical measurement date when present. Do not treat the
+    // issue or import date as a measurement date.
+    function observationDate(item) {
+      return item.effectiveDateTime ||
+        item.effectivePeriod?.start ||
+        item.effectiveInstant ||
+        null;
+    }
 
-function resultLine(item) {
-  const name = codeText(item.code);
+    function observationTime(item) {
+      const date = observationDate(item);
+      const time = date ? Date.parse(date) : NaN;
+      return Number.isFinite(time) ? time : -Infinity;
+    }
 
-  const date =
-    item.effectiveDateTime ||
-    item.effectivePeriod?.start ||
-    "Date not recorded";
+    function formatQuantity(quantity) {
+      if (!quantity || quantity.value == null) return "Value not recorded";
 
-  let value = observationValue(item);
+      const formatted = Number(quantity.value).toLocaleString("en-CA", {
+        maximumFractionDigits: 2,
+        useGrouping: false
+      });
+      return [quantity.comparator, formatted, quantity.unit || quantity.code]
+        .filter(part => part != null && part !== "")
+        .join(" ");
+    }
 
-  if (item.component?.length) {
-    value = item.component.map(component =>
-      codeText(component.code) + ": " +
-      observationValue(component)
-    ).join(" / ");
-  }
-
-  return `${name}: ${value} — ${date}`;
-}
-
+    // Present common FHIR Observation.value[x] types. The original
+    // quantities and resource fields are preserved for export/analysis.
     function observationValue(item) {
       if (item.valueQuantity?.value != null) {
-        const value = Number(item.valueQuantity.value)
-          .toLocaleString("en-CA", {
-            maximumFractionDigits: 2
-          });
-
-        return `${value} ${item.valueQuantity.unit || ""}`.trim();
+        return formatQuantity(item.valueQuantity);
       }
-
       if (item.valueCodeableConcept) {
-        return codeText(item.valueCodeableConcept);
+        return codeText(item.valueCodeableConcept) || "Value not recorded";
       }
-
-      if (item.valueString != null) {
-        return item.valueString;
+      if (item.valueString != null) return item.valueString;
+      if (item.valueBoolean != null) return item.valueBoolean ? "Yes" : "No";
+      if (item.valueInteger != null) return String(item.valueInteger);
+      if (item.valueTime != null) return String(item.valueTime);
+      if (item.valueDateTime != null) return String(item.valueDateTime);
+      if (item.valueRange) {
+        const lower = item.valueRange.low;
+        const upper = item.valueRange.high;
+        return [
+          lower && lower.value != null ? formatQuantity(lower) : "Lower bound not recorded",
+          upper && upper.value != null ? formatQuantity(upper) : "Upper bound not recorded"
+        ].join(" to ");
       }
-
-      if (item.valueBoolean != null) {
-        return item.valueBoolean ? "Yes" : "No";
+      if (item.valueRatio) {
+        return formatQuantity(item.valueRatio.numerator) + " / " +
+          formatQuantity(item.valueRatio.denominator);
       }
-
-      if (item.valueInteger != null) {
-        return String(item.valueInteger);
-      }
-
       if (item.dataAbsentReason) {
-        return codeText(item.dataAbsentReason);
+        const reason = codeText(item.dataAbsentReason);
+        return reason ? "Value unavailable (" + reason + ")" : "Value unavailable";
       }
-
       return "Value not recorded";
     }
 
+    function resultLine(item) {
+      const name = codeText(item.code) || "Observation";
+      const date = observationDate(item) || "Date not recorded";
+      const value = Array.isArray(item.component) && item.component.length
+        ? item.component.map(component =>
+            (codeText(component.code) || "Component") + ": " +
+            observationValue(component)
+          ).join(" / ")
+        : observationValue(item);
+
+      return name + ": " + value + " — " + date;
+    }
+
+    // Group by a standard LOINC code where available, otherwise another
+    // coded identifier, falling back to display text for uncoded tests.
+    // Grouping never removes records or modifies the raw FHIR resources.
+    function renderObservationGroups(observations) {
+      const container = document.getElementById("results");
+      const heading = document.getElementById("results-heading");
+      container.textContent = "";
+      heading.textContent = "Results (" + observations.length + ")";
+
+      if (!observations.length) {
+        const empty = document.createElement("li");
+        empty.textContent = "No observations returned";
+        container.appendChild(empty);
+        return;
+      }
+
+      const groups = new Map();
+
+      observations.forEach((item, index) => {
+        const name = codeText(item.code) || "Unnamed observation";
+        const codes = Array.isArray(item.code?.coding) ? item.code.coding : [];
+        const coding = codes.find(c =>
+          c.system === "http://loinc.org" && c.code
+        ) || codes.find(c => c.code);
+
+        const key = coding
+          ? "code:" + (coding.system || "") + ":" + coding.code
+          : item.code && codeText(item.code)
+            ? "text:" + name
+            : "uncoded:" + index;
+
+        if (!groups.has(key)) {
+          groups.set(key, { name: name, records: [] });
+        }
+
+        groups.get(key).records.push(item);
+      });
+
+      const sortedGroups = [...groups.values()]
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      sortedGroups.forEach(group => {
+        group.records.sort((a, b) => {
+          const aTime = observationTime(a);
+          const bTime = observationTime(b);
+          return aTime === bTime ? 0 : bTime > aTime ? 1 : -1;
+        });
+
+        const listItem = document.createElement("li");
+        const details = document.createElement("details");
+        const label = document.createElement("summary");
+        label.textContent = group.name + " (" + group.records.length +
+          (group.records.length === 1 ? " result)" : " results)");
+
+        const history = document.createElement("ul");
+        group.records.forEach(item => {
+          const row = document.createElement("li");
+          row.textContent = resultLine(item);
+          history.appendChild(row);
+        });
+
+        details.appendChild(label);
+        details.appendChild(history);
+        listItem.appendChild(details);
+        container.appendChild(listItem);
+      });
+    }
 
     function formatName(patient) {
       var names = Array.isArray(patient.name) ? patient.name : [];
