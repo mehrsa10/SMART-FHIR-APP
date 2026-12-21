@@ -2,6 +2,7 @@
 const VIEW_NAMES = { overview: "Overview", timeline: "Health Timeline", visit: "Visit Preparation", privacy: "Privacy & Data" };
 
 function initializeWorkspace() {
+  initializeTimeline();
   document.querySelector(".skip-link").addEventListener("click", event => {
     event.preventDefault();
     const target = document.getElementById(document.getElementById("record").hidden ? "main-content" : "workspace-content");
@@ -45,6 +46,7 @@ function openCurrentView(focus = false) {
   document.getElementById("breadcrumb").textContent = "Patient workspace / " + VIEW_NAMES[view];
   document.querySelector(".skip-link").href = "#workspace-content";
   document.title = VIEW_NAMES[view] + " | HealthLens";
+  if (view === "timeline") timelineOnView();
   if (focus) {
     const workspace = document.getElementById("workspace-content");
     workspace.focus({preventScroll:true});
@@ -88,6 +90,16 @@ function measurementGroups(data) {
 
 function recentResultValue(item) {
   if (Array.isArray(item.component) && item.component.length) {
+    const loinc = (concept, code) => (concept?.coding || []).some(c => c.system === "http://loinc.org" && c.code === code);
+    const systolic = item.component.find(c => loinc(c.code, "8480-6"))?.valueQuantity;
+    const diastolic = item.component.find(c => loinc(c.code, "8462-4"))?.valueQuantity;
+    if (item.component.length === 2 && systolic && diastolic && !systolic.comparator && !diastolic.comparator &&
+        Number.isFinite(systolic.value) && Number.isFinite(diastolic.value) &&
+        systolic.system === "http://unitsofmeasure.org" && systolic.code === "mm[Hg]" &&
+        diastolic.system === systolic.system && diastolic.code === systolic.code) {
+      const num = n => n.toLocaleString("en-CA", {maximumFractionDigits:2,useGrouping:false});
+      return num(systolic.value) + " / " + num(diastolic.value) + " mmHg";
+    }
     return item.component.map(c => (codeText(c.code) || "Component") + ": " + observationValue(c)).join(" / ");
   }
   return observationValue(item);
@@ -113,6 +125,7 @@ function renderDashboard(data) {
   const groups = measurementGroups(data);
   renderRecentResults(groups, data);
   renderChanges(groups, data);
+  loadTimeline(data);
   updateConsentDisplay();
 }
 

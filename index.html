@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="styles.css">
   <script defer src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.2/bundle/fhir-client.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script defer src="timeline.js"></script>
   <script defer src="dashboard.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -146,18 +147,98 @@
         </div>
       </section>
       <section id="view-timeline" data-view="timeline" hidden aria-labelledby="timeline-title">
-        <header class="page-heading"><div><h1 id="timeline-title">Health Timeline</h1><p class="muted">Browse measurements grouped by test, newest first.</p></div></header>
-        <section class="panel">
-          <div class="panel-heading"><div><h2 id="results-heading">Results</h2><p class="small muted">Open a test to see the returned values and dates.</p></div></div>
-          <div class="filter-row"><label for="result-search">Find a test</label><input id="result-search" type="search" placeholder="Search by test name"></div>
-          <p id="no-matches" class="empty muted" hidden>No matching tests.</p>
-          <ul id="results" class="results-list"></ul>
-        </section>
+        <header class="page-heading timeline-heading">
+          <div><h1 id="timeline-title">Health Timeline</h1><p class="muted">Explore your recorded measurements and how they change over time.</p></div>
+          <a class="button secondary" href="#visit" data-view-link="visit">Visit selections <span id="timeline-selected-count" aria-label="Selected measurements">0</span> <span aria-hidden="true">→</span></a>
+        </header>
+        <p id="timeline-source-status" class="timeline-source muted small" role="status"></p>
+        <div class="timeline-layout">
+          <aside class="panel timeline-picker" aria-labelledby="timeline-picker-title">
+            <div class="panel-heading"><div><h2 id="timeline-picker-title">Measurements</h2><p class="small muted">Choose a test or component.</p></div></div>
+            <div class="timeline-filters">
+              <label for="timeline-category">Category</label>
+              <select id="timeline-category"><option value="all">All categories</option></select>
+              <label for="timeline-search">Find a measurement</label>
+              <input id="timeline-search" type="search" placeholder="Search by name or code">
+              <p class="small muted" id="timeline-group-count" role="status"></p>
+            </div>
+            <div id="timeline-measurements" class="timeline-measurements" aria-label="Measurement choices"></div>
+            <p id="timeline-no-measurements" class="empty muted" hidden>No matching measurements.</p>
+          </aside>
+          <div class="timeline-main">
+            <section class="panel timeline-chart-panel">
+              <div class="panel-heading timeline-chart-header">
+                <div><h2 id="timeline-measurement-name">Choose a measurement</h2><p class="muted small" id="timeline-measurement-context"></p></div>
+                <div class="timeline-series-control"><label for="timeline-series">Chart unit</label><select id="timeline-series" disabled><option value="">No chartable values</option></select></div>
+              </div>
+              <div class="timeline-range-controls">
+                <div class="timeline-date-presets" role="group" aria-label="Date range">
+                  <button type="button" class="range-button" data-timeline-range="all" aria-pressed="true">All dates</button>
+                  <button type="button" class="range-button" data-timeline-range="1" aria-pressed="false">1 year</button>
+                  <button type="button" class="range-button" data-timeline-range="3" aria-pressed="false">3 years</button>
+                </div>
+                <div class="timeline-date-inputs">
+                  <label for="timeline-start">From <input id="timeline-start" type="date"></label>
+                  <label for="timeline-end">To <input id="timeline-end" type="date"></label>
+                  <button class="button secondary" id="timeline-date-apply" type="button">Apply dates</button>
+                </div>
+                <p class="small muted" id="timeline-range-note">Presets end at the latest recorded date for this measurement.</p>
+                <p id="timeline-date-error" class="error small" role="alert" hidden></p>
+              </div>
+              <div class="timeline-chart-body">
+                <div class="timeline-metric-row">
+                  <div><p class="muted small">Latest charted result in range</p><p id="timeline-latest" class="timeline-big-value">—</p><p id="timeline-latest-date" class="muted small"></p></div>
+                  <div class="timeline-comparison"><p class="muted small">Change across selected dates</p><p id="timeline-change" class="timeline-change-value">—</p><p id="timeline-change-note" class="small muted"></p></div>
+                </div>
+                <div id="timeline-chart-container" class="timeline-chart-container" hidden>
+                  <canvas id="timeline-chart" role="img" aria-label="Measurement history chart; exact values are in the table below"></canvas>
+                  <div class="timeline-point-controls">
+                    <button id="timeline-point-prev" type="button" class="button secondary" aria-label="Previous charted measurement">←</button>
+                    <p id="timeline-point-readout" aria-live="polite"></p>
+                    <button id="timeline-point-next" type="button" class="button secondary" aria-label="Next charted measurement">→</button>
+                  </div>
+                </div>
+                <p id="timeline-chart-empty" class="timeline-chart-empty muted"></p>
+                <p id="timeline-reference-note" class="small muted"></p>
+                <p id="timeline-exclusions" class="small muted"></p>
+                <p class="small muted">The chart connects recorded measurements; it does not estimate values between visits.</p>
+              </div>
+            </section>
+            <section class="panel timeline-history-panel">
+              <div class="panel-heading"><div><h2>Measurement history</h2><p id="timeline-history-caption" class="small muted">All matching recorded entries, including results not suitable for charting.</p></div><button id="timeline-add-latest" type="button" class="button secondary" disabled>Add latest to visit</button></div>
+              <div class="table-wrap"><table id="timeline-history-table"><thead><tr><th scope="col">Measured</th><th scope="col">Result</th><th scope="col">Recorded reference</th><th scope="col">Status</th><th scope="col">Visit</th></tr></thead><tbody id="timeline-history"></tbody></table></div>
+              <p id="timeline-history-empty" class="empty muted" hidden>No entries match the selected date range.</p>
+              <div class="panel-footer small muted">Dates and values come from the connected record. Selected results stay in this page session until you leave or sign out.</div>
+              <p id="timeline-selection-status" class="timeline-selection-feedback small muted" role="status" aria-live="polite"></p>
+            </section>
+            <section class="panel content-panel timeline-insight">
+              <h2>Discuss your results</h2>
+              <p id="timeline-insight-text" class="muted">Choose a measurement to see a factual record summary.</p>
+              <p class="small muted">This summary is calculated from your record, not generated by AI. Differences do not establish clinical significance.</p>
+              <a href="#visit" data-view-link="visit" class="text-link">Open visit preparation <span aria-hidden="true">→</span></a>
+            </section>
+            <details class="panel timeline-all-results">
+              <summary>Browse all original observation groups</summary>
+              <div class="panel-heading"><div><h2 id="results-heading">Results</h2><p class="small muted">Original grouped record, including panels, uncoded and undated entries.</p></div></div>
+              <div class="filter-row"><label for="result-search">Search original groups</label><input id="result-search" type="search" placeholder="Search by test name"></div>
+              <p id="no-matches" class="empty muted" hidden>No matching tests.</p>
+              <ul id="results" class="results-list"></ul>
+            </details>
+          </div>
+        </div>
       </section>
       <section id="view-visit" data-view="visit" hidden aria-labelledby="visit-title">
         <header class="page-heading"><div><h1 id="visit-title">Visit Preparation</h1><p class="muted">Choose what to discuss with your healthcare professional.</p></div></header>
         <div class="two-column">
           <div class="overview-main">
+            <section class="panel content-panel timeline-visit-selection" aria-labelledby="visit-selection-title">
+              <h2 id="visit-selection-title">Selected measurements</h2>
+              <p class="muted small">Results you selected in Health Timeline. This list is separate from the full SMART Health Link and the AI visit plan.</p>
+              <p id="visit-selected-empty" class="muted">No measurements selected yet.</p>
+              <ul id="visit-selected-results" class="visit-selected-results"></ul>
+              <div class="actions"><a class="button secondary" href="#timeline" data-view-link="timeline">Browse measurements</a><button type="button" id="visit-copy-results" class="button secondary" disabled>Copy selected results</button><button type="button" id="visit-clear-results" class="button secondary" disabled>Clear selection</button></div>
+              <p id="visit-selection-status" class="small muted" role="status"></p>
+            </section>
             <section class="panel content-panel">
               <h2>Questions for your next visit</h2><p class="muted small">Based on the record review checks, not medical recommendations.</p>
               <ul id="visit-questions" class="question-list"></ul>
