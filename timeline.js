@@ -1,3 +1,4 @@
+const TIMELINE_RELEASE="4.0";
 // HealthLens Sprint 2.1 — health categories, paired BP display, and visit selections.
 // Read-only presentation of the FHIR observations already retrieved by app.js.
 // No network calls, clinical thresholds, diagnostic rules, or model inference.
@@ -515,7 +516,7 @@ function timelineRenderDetail() {
     timelineState.points=[];timelineState.plotLines=[];timelineState.geometry=[];timelineState.band=null;timelineState.latestRow=null;timelineState.latestRows=[];
     tl("timeline-chart-container").hidden=true;
     tl("timeline-history").replaceChildren();
-    tl("timeline-add-latest").disabled=true;return;
+    tl("timeline-add-latest").disabled=true;insightRefreshTimeline(null);return;
   }
   const rows=timelineRowsInRange(group);
   const allSeries=timelineSeries(group.rows);
@@ -577,13 +578,7 @@ function timelineRenderDetail() {
   timelineState.latestRow=timelineState.latestRows[0]||null;
   timelineUpdateLatestButton();
   timelineRenderHistory(rows);
-  tl("timeline-insight-text").textContent=group.isBloodPressure?
-    "The chart displays systolic and diastolic readings separately on the same time axis. "+
-    "Each line uses measurements with the selected coded unit. If only one line appears, the other has no chartable values for this date range and unit. Differences are not a clinical interpretation. Review the source values and dates with your clinician.":
-    comparison ? group.name+" has "+points.length+" charted measurements in "+unit+". The first recorded value was "+
-    timelineDisplayNumber(comparison.first.value.valueQuantity.value)+" and the latest was "+
-    timelineDisplayNumber(comparison.last.value.valueQuantity.value)+". Ask your clinician what the recorded change means in context.":
-    group.name+" has "+rows.length+" recorded entries in this view. Ask your clinician about their timing, interpretation and whether additional context is available.";
+  insightRefreshTimeline(group,rows);
   timelinePointReadout();timelineOnView();
 }
 function timelineRenderBPMetrics(points,unit) {

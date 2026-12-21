@@ -273,7 +273,7 @@ select,input[type=search],textarea{max-width:100%;min-height:44px;border:1px sol
 
 /* Sprint 3.1 — calm two-step visit flow and sign-in gate.
    Existing HealthLens tokens, no new dependency. */
-:root{--healthlens-release:3.1}
+:root{--healthlens-release:4.0}
 .auth-gate{min-height:100vh;display:grid;place-items:center;padding:28px}
 .auth-card{width:min(100%,440px);padding:32px;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);display:grid;gap:16px}
 .auth-card h1{font-size:26px;line-height:1.2}
@@ -363,3 +363,25 @@ select,input[type=search],textarea{max-width:100%;min-height:44px;border:1px sol
   body.visit-printing #visit-print-document{display:block!important;white-space:pre-wrap;overflow-wrap:anywhere;font:11pt/1.45 system-ui,sans-serif;margin:0;color:#000}
   @page{margin:16mm}
 }
+
+
+/* Sprint 4 — optional contextual explanations behind a single disclosure. */
+.insight-card>summary{padding:16px 20px;min-height:48px;cursor:pointer;font-size:16px;font-weight:600;color:var(--accent);line-height:1.45}
+.insight-card>summary .small{font-size:12px;display:inline-block;margin-left:8px;font-weight:400}
+.insight-card[open]>summary{border-bottom:1px solid var(--border)}
+.insight-content{padding:16px 20px;display:grid;gap:12px;min-width:0}
+.insight-mode{font-size:12px;font-weight:550;color:var(--accent)}
+.insight-facts{list-style:none;padding:0;margin:0;display:grid;gap:0}
+.insight-facts>li{padding:12px 0;border-bottom:1px solid var(--border);min-width:0}
+.insight-facts>li:first-child{padding-top:0}
+.insight-facts>li:last-child{border-bottom:0;padding-bottom:0}
+.insight-fact-title{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.insight-fact-text{font-size:14px;line-height:1.55;overflow-wrap:anywhere;margin-top:5px}
+.insight-ai-controls{display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--border);justify-items:start}
+.insight-ai-controls .checkbox-row{margin:0;font-size:13px}
+.insight-ai-controls p:empty{display:none}
+.insight-ai-controls .button{max-width:100%}
+#overview-insight-partial{border-left:2px solid var(--warning-ink);padding-left:10px}
+@media(max-width:640px){.insight-card>summary{padding:14px 16px}.insight-content{padding:14px 16px}}
+
+.insight-focus-note{border-left:3px solid var(--accent);background:var(--surface-muted);padding:10px 12px;font-size:13px;line-height:1.5;color:var(--ink)}

@@ -15,6 +15,9 @@ let aiEnginePromise = null;
 let aiCandidates = [];
 let displayedAIPlan = null;
 let aiBusy = false;
+let aiJobScope="";
+let aiProgressStatusId="ai-status";
+let aiJobIsCurrent=()=>false;
 
 const RECORD_SECTIONS = [
   { key: "problems", resource: "Condition", label: "Conditions" },
@@ -30,14 +33,18 @@ function startHealthLens() {
   window.healthLensBootStarted=true;
   if(window.healthLensAssetFailed)return;
   // Detect an old stylesheet or visit module even when its URL returned 200.
-  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="3.1";
-  if(!styleReady||typeof visitSetEditing!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 3.1 files, then refresh.");return;}
+  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="4.0";
+  const modulesReady=typeof TIMELINE_RELEASE!=="undefined"&&TIMELINE_RELEASE==="4.0"&&
+    typeof DASHBOARD_RELEASE!=="undefined"&&DASHBOARD_RELEASE==="4.0"&&
+    typeof VISIT_RELEASE!=="undefined"&&VISIT_RELEASE==="4.0"&&
+    typeof INSIGHT_RELEASE!=="undefined"&&INSIGHT_RELEASE==="4.0";
+  if(!styleReady||!modulesReady||typeof visitSetEditing!=="function"||typeof insightInitialize!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 4 files, then refresh.");return;}
   let expectedSession=cameBackFromAuth;
   try { expectedSession=expectedSession||sessionStorage.getItem(SESSION_MARKER)==="1"; } catch (_) {}
   document.getElementById("auth-title").textContent=expectedSession?"Connecting your health record":"Opening HealthLens";
   document.getElementById("auth-loading").textContent=expectedSession?"Retrieving your sandbox record…":"Checking your connection…";
   document.getElementById("auth-loading").hidden=false;
-  try { initializeWorkspace(); visitInitialize(); }
+  try { initializeWorkspace(); visitInitialize(); insightInitialize(); }
   catch (_) { showError(); return; }
   if (!window.FHIR) { showError(); return; }
   Promise.resolve().then(()=>FHIR.oauth2.ready()).then(client=>{
@@ -98,10 +105,7 @@ document.getElementById("copy-share-link").addEventListener("click", async funct
   catch(_){const box=document.getElementById("share-link");box.focus();box.select?.();status.textContent="Select and copy the link above.";}
 });
 
-document.getElementById("ai-synthetic").addEventListener("change", function () {
-  if (!this.checked) resetAIOutput();
-  updateAIButton();
-});
+document.getElementById("ai-synthetic").addEventListener("change", function () {insightConsentChanged(this.checked);});
 document.getElementById("ai-focus").addEventListener("change", function () { resetAIOutput(); updateAIButton(); });
 document.getElementById("generate-ai-plan").addEventListener("click", generateAIVisitPlan);
 document.getElementById("copy-ai-plan").addEventListener("click", copyAIPlan);
@@ -181,6 +185,7 @@ function showSummary(data) {
   renderRecordReview(data);
   renderDashboard(data);
   visitLoad(data);
+  insightLoadRecord(data);
   resetShare(data);
   // Go straight to Overview on callback. Preserve the SMART client's own
   // URL/session handling (path, query parameters and history state).
@@ -784,7 +789,9 @@ function updateAIButton() {
   const verified = document.getElementById("ai-synthetic").checked;
   document.getElementById("generate-ai-plan").disabled =
     aiBusy || !verified || aiCandidates.length === 0;
+  document.getElementById("ai-focus").disabled=aiBusy;
   updateConsentDisplay();
+  insightSyncControls();
 }
 
 function resetAIOutput() {
@@ -810,8 +817,8 @@ async function getAIEngine() {
       const webllm = await import(WEBLLM_MODULE);
       return webllm.CreateMLCEngine(AI_MODEL, {
         initProgressCallback: report => {
-          const status = document.getElementById("ai-status");
-          if(document.getElementById("ai-synthetic").checked)status.textContent = report.text || "Loading the local model…";
+          const status = document.getElementById(aiProgressStatusId);
+          if(aiBusy&&aiJobIsCurrent())status.textContent = report.text || "Loading the local model…";
         }
       });
     })().catch(error => {
@@ -896,21 +903,21 @@ function makeFallbackPlan(candidates) {
 async function generateAIVisitPlan() {
   if (aiBusy || !document.getElementById("ai-synthetic").checked || !aiCandidates.length) return;
 
-  const revision=visitState.revision;
+  const revision=visitState.revision, consent=insightState.consentRevision;
+  const current=()=>revision===visitState.revision&&consent===insightState.consentRevision&&document.getElementById("ai-synthetic").checked;
   const focus = document.getElementById("ai-focus").value;
   const candidates = selectPromptCandidates(aiCandidates, focus);
   const status = document.getElementById("ai-status");
-  aiBusy = true;
+  aiBusy = true;aiJobScope="visit";aiProgressStatusId="ai-status";aiJobIsCurrent=current;
   displayedAIPlan = null;
   document.getElementById("ai-output").hidden = true;
   document.getElementById("ai-focus").disabled = true;
-  document.getElementById("ai-synthetic").disabled = true;
   updateAIButton();
 
   try {
     status.textContent = "Preparing the local AI model…";
     const engine = await getAIEngine();
-    if(revision!==visitState.revision||!document.getElementById("ai-synthetic").checked)return;
+    if(!current())return;
     status.textContent = "Generating your visit plan…";
     const response = await engine.chat.completions.create({
       messages: buildAIMessages(candidates, focus),
@@ -920,7 +927,7 @@ async function generateAIVisitPlan() {
       response_format: { type: "json_object" }
     });
 
-    if(revision!==visitState.revision||!document.getElementById("ai-synthetic").checked)return;
+    if(!current())return;
     const content = response.choices?.[0]?.message?.content;
     const plan = validateAIPlan(content, candidates);
     renderAIPlan(plan);
@@ -928,13 +935,11 @@ async function generateAIVisitPlan() {
   } catch (error) {
     // Never pretend rule-based output was produced by an AI model.
     console.warn("Local AI unavailable or returned an invalid plan:", error);
-    if(revision!==visitState.revision||!document.getElementById("ai-synthetic").checked)return;
+    if(!current())return;
     renderAIPlan(makeFallbackPlan(candidates));
     status.textContent = "Local AI could not complete a valid plan. Showing rule-based suggestions; your agenda is unchanged.";
   } finally {
-    aiBusy = false;
-    document.getElementById("ai-focus").disabled = false;
-    document.getElementById("ai-synthetic").disabled = false;
+    aiBusy = false;aiJobScope="";aiProgressStatusId="ai-status";aiJobIsCurrent=()=>false;
     updateAIButton();
   }
 }

@@ -15,7 +15,7 @@
         document.getElementById("auth-gate").hidden=false;
         document.getElementById("auth-loading").hidden=true;
         document.getElementById("error").hidden=false;
-        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 3.1 files were uploaded, then refresh.";
+        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 4 files were uploaded, then refresh.";
         document.getElementById("auth-actions").hidden=false;
       }
     },{once:true});
@@ -29,7 +29,7 @@
           document.getElementById("record").hidden = true;
           document.getElementById("auth-loading").hidden = true;
           document.getElementById("error").hidden = false;
-          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 3.1 files have been uploaded.";
+          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 4 files have been uploaded.";
           document.getElementById("auth-actions").hidden = false;
         }
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", report, {once:true});
@@ -37,13 +37,14 @@
       }
     }, true);
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.1.0" data-healthlens-asset="styles">
+  <link rel="stylesheet" href="styles.css?v=4.0.0" data-healthlens-asset="styles">
   <script defer src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.2/bundle/fhir-client.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-  <script defer src="timeline.js?v=3.1.0" data-healthlens-asset="timeline.js"></script>
-  <script defer src="dashboard.js?v=3.1.0" data-healthlens-asset="dashboard.js"></script>
-  <script defer src="visit.js?v=3.1.0" data-healthlens-asset="visit.js"></script>
-  <script defer src="app.js?v=3.1.0" data-healthlens-asset="app.js"></script>
+  <script defer src="timeline.js?v=4.0.0" data-healthlens-asset="timeline.js"></script>
+  <script defer src="dashboard.js?v=4.0.0" data-healthlens-asset="dashboard.js"></script>
+  <script defer src="visit.js?v=4.0.0" data-healthlens-asset="visit.js"></script>
+  <script defer src="insights.js?v=4.0.0" data-healthlens-asset="insights.js"></script>
+  <script defer src="app.js?v=4.0.0" data-healthlens-asset="app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#auth-gate">Skip to content</a>
@@ -171,6 +172,22 @@
               <ul id="source-status" class="status-list"></ul>
               <div class="panel-footer small muted" id="retrieved-time"></div>
             </section>
+            <details id="overview-insights" class="panel insight-card">
+              <summary><span>Understand your record</span><span id="overview-insight-count" class="small muted"></span></summary>
+              <div class="insight-content">
+                <p id="overview-insight-mode" class="insight-mode small muted">Record-based explanation</p>
+                <p id="overview-insight-partial" class="small muted" hidden></p>
+                <p id="overview-ai-focus-note" class="insight-focus-note" hidden></p>
+                <ul id="overview-insight-list" class="insight-facts"></ul>
+                <p class="small muted">Discussion topics, not a diagnosis or assessment of urgency.</p>
+                <div class="insight-ai-controls">
+                  <label class="checkbox-row"><input id="overview-ai-consent" type="checkbox"> Enable local AI for this fictional patient (all workspace pages).</label>
+                  <p class="small muted">The model runs on this device after a download; it sees topic categories, not raw records.</p>
+                  <button id="overview-ai-generate" type="button" class="button secondary" disabled>Organize highlights</button>
+                  <p id="overview-ai-status" class="small muted" role="status" aria-live="polite"></p>
+                </div>
+              </div>
+            </details>
             <section class="panel next-visit">
               <div class="panel-heading"><div><h2>Prepare for your visit</h2><p id="question-count" class="muted"></p></div></div>
               <p class="rail-copy">Open the suggested agenda, adjust your questions and bring a brief to your appointment.</p>
@@ -252,18 +269,27 @@
                 <p class="small muted">The chart connects recorded measurements; it does not estimate values between visits.</p>
               </div>
             </section>
+            <details id="timeline-understand" class="panel insight-card timeline-insight">
+              <summary><span>Understand these results</span></summary>
+              <div class="insight-content">
+                <p id="timeline-insight-mode" class="insight-mode small muted">Record-based explanation</p>
+                <p id="timeline-ai-focus-note" class="insight-focus-note" hidden></p>
+                <ul id="timeline-insight-list" class="insight-facts"></ul>
+                <p class="small muted">Only the selected dates and coded unit are compared. A recorded difference does not establish clinical significance.</p>
+                <div id="timeline-ai-options" class="insight-ai-controls">
+                  <label class="checkbox-row"><input id="timeline-ai-consent" type="checkbox"> Enable local AI for this fictional patient (all workspace pages).</label>
+                  <p class="small muted">The model organizes verified facts on this device. Exact dates and values stay out of its prompt.</p>
+                  <button id="timeline-ai-generate" type="button" class="button secondary" disabled>Organize explanation</button>
+                  <p id="timeline-ai-status" class="small muted" role="status" aria-live="polite"></p>
+                </div>
+              </div>
+            </details>
             <section class="panel timeline-history-panel">
               <div class="panel-heading"><div><h2>Measurement history</h2><p id="timeline-history-caption" class="small muted">All matching recorded entries, including results not suitable for charting.</p></div><button id="timeline-add-latest" type="button" class="button secondary" disabled>Add latest to visit</button></div>
               <div class="table-wrap"><table id="timeline-history-table"><thead><tr><th scope="col">Measured</th><th scope="col">Result</th><th scope="col">Recorded reference</th><th scope="col">Status</th><th scope="col">Visit</th></tr></thead><tbody id="timeline-history"></tbody></table></div>
               <p id="timeline-history-empty" class="empty muted" hidden>No entries match the selected date range.</p>
               <div class="panel-footer small muted">Dates and values come from the connected record. Selected results stay in this page session until you leave or sign out.</div>
               <p id="timeline-selection-status" class="timeline-selection-feedback small muted" role="status" aria-live="polite"></p>
-            </section>
-            <section class="panel content-panel timeline-insight">
-              <h2>Discuss your results</h2>
-              <p id="timeline-insight-text" class="muted">Choose a measurement to see a factual record summary.</p>
-              <p class="small muted">This summary is calculated from your record, not generated by AI. Differences do not establish clinical significance.</p>
-              <a href="#visit" data-view-link="visit" class="text-link">Open visit preparation <span aria-hidden="true">→</span></a>
             </section>
             </div>
             <details class="panel timeline-all-results">
@@ -356,10 +382,10 @@
                   <select id="ai-focus">
                     <option value="general">General record review</option><option value="accuracy">Record accuracy and missing information</option><option value="medications">Medication review</option><option value="results">Historical test results</option>
                   </select>
-                  <label class="checkbox-row"><input id="ai-synthetic" type="checkbox"> I am using a fictional SMART sandbox patient and agree to use local AI.</label>
+                  <label class="checkbox-row"><input id="ai-synthetic" type="checkbox"> Use optional local AI for this fictional patient (all workspace pages).</label>
                   <button id="generate-ai-plan" class="button primary" type="button" disabled>Suggest an AI order</button>
                   <p id="ai-status" class="muted small" role="status" aria-live="polite"></p>
-                  <p class="small muted">The model runs on your device using WebGPU after a first-use download. No raw records or personal questions enter its prompt.</p>
+                  <p class="small muted">The model runs on your device using WebGPU after a first-use download. Only topic and evidence categories enter its prompt; not raw records, personal questions, exact values or dates.</p>
                   <div id="ai-output" hidden><h3 id="ai-plan-title"></h3><p id="ai-plan-opening" class="ai-opening"></p><ol id="ai-plan-questions"></ol><p id="ai-fallback-note" class="small" hidden></p><div class="actions"><button id="visit-apply-ai" class="button primary" type="button" hidden>Add &amp; prioritize suggestions</button><button id="copy-ai-plan" class="button secondary" type="button">Copy suggestions</button></div><p id="ai-copy-status" role="status" class="muted small"></p></div>
                 </div>
               </details>

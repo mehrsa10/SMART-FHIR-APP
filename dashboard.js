@@ -1,3 +1,4 @@
+const DASHBOARD_RELEASE="4.0";
 // Sprint 1 UI layer. No FHIR requests, AI prompts, or clinical thresholds here.
 const VIEW_NAMES = { overview: "Overview", timeline: "Health Timeline", visit: "Visit Preparation", privacy: "Privacy & Data" };
 
@@ -212,10 +213,10 @@ function filterResultGroups() {
 function updateConsentDisplay() {
   const checked = document.getElementById("ai-synthetic").checked;
   document.getElementById("privacy-ai-state").textContent = checked ?
-    "Opted in for this session. Local AI only runs when you generate a visit plan." :
+    "Opted in for this session across Overview, Health Timeline and Visit Preparation. Runs only when you request it." :
     "Not opted in. Local AI is optional and runs on supported devices.";
   document.getElementById("dashboard-ai-state").textContent = aiBusy ?
-    "Optional AI · Generating" : displayedAIPlan ?
+    "Optional AI · Working in "+(aiJobScope==="overview"?"Overview":aiJobScope==="timeline"?"Health Timeline":"Visit Preparation") : displayedAIPlan ?
       (displayedAIPlan.mode==="ai" ? "Local AI · Plan generated" : "Rule-based fallback · Plan ready") :
       checked ? "Optional AI · Opted in" : "Optional AI · Not running";
 }
