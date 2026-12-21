@@ -282,15 +282,60 @@
         || "Medication";
     }
 
-    function resultLine(resource) {
-      var name = codeText(resource.code) || "Result";
-      var quantity = resource.valueQuantity;
-      if (quantity && quantity.value != null) {
-        return name + ": " + quantity.value + (quantity.unit ? " " + quantity.unit : "");
+
+function resultLine(item) {
+  const name = codeText(item.code);
+
+  const date =
+    item.effectiveDateTime ||
+    item.effectivePeriod?.start ||
+    "Date not recorded";
+
+  let value = observationValue(item);
+
+  if (item.component?.length) {
+    value = item.component.map(component =>
+      codeText(component.code) + ": " +
+      observationValue(component)
+    ).join(" / ");
+  }
+
+  return `${name}: ${value} — ${date}`;
+}
+
+    function observationValue(item) {
+      if (item.valueQuantity?.value != null) {
+        const value = Number(item.valueQuantity.value)
+          .toLocaleString("en-CA", {
+            maximumFractionDigits: 2
+          });
+
+        return `${value} ${item.valueQuantity.unit || ""}`.trim();
       }
-      if (resource.valueString) return name + ": " + resource.valueString;
-      return name;
+
+      if (item.valueCodeableConcept) {
+        return codeText(item.valueCodeableConcept);
+      }
+
+      if (item.valueString != null) {
+        return item.valueString;
+      }
+
+      if (item.valueBoolean != null) {
+        return item.valueBoolean ? "Yes" : "No";
+      }
+
+      if (item.valueInteger != null) {
+        return String(item.valueInteger);
+      }
+
+      if (item.dataAbsentReason) {
+        return codeText(item.dataAbsentReason);
+      }
+
+      return "Value not recorded";
     }
+
 
     function formatName(patient) {
       var names = Array.isArray(patient.name) ? patient.name : [];
