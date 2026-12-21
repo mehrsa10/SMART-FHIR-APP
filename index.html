@@ -20,6 +20,24 @@
     #results summary { cursor: pointer; font-weight: 600; padding: 0.25rem 0; }
     #results details > ul { margin-top: 0.25rem; }
     #results details > ul > li { margin-bottom: 0.3rem; }
+    #record-review { border: 1px solid #d7e4e5; border-radius: 12px; padding: 1.1rem; background: #f5fbfa; }
+    #record-review h2 { margin-top: 0; }
+    #record-review h3 { font-size: 1rem; margin: 1rem 0 0.4rem; }
+    #source-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 0.5rem; list-style: none; padding: 0; }
+    #source-status li { border: 1px solid #dce6e7; border-radius: 7px; padding: 0.55rem; background: #fff; }
+    .source-label { font-weight: 600; display: block; }
+    .source-value { display: block; font-size: 0.87rem; }
+    .source-retrieved { color: #155e48; }
+    .source-empty { color: #77531a; }
+    .source-unavailable { color: #8a1f1f; }
+    #review-findings { list-style: none; padding: 0; }
+    .finding { background: #fff; border: 1px solid #dce6e7; border-radius: 8px; margin: 0.6rem 0; padding: 0.85rem; }
+    .finding p { margin: 0.25rem 0; }
+    .finding-kind { display: block; color: #32666d; font-size: 0.76rem; font-weight: 650; margin-bottom: 0.3rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    #visit-questions > li { margin: 0.45rem 0; }
+    #copy-questions { margin-top: 0.65rem; }
+    .unavailable { color: #8a1f1f; }
+    #copy-status { margin: 0.4rem 0 0; font-size: 0.87rem; }
   </style>
 </head>
 <body>
@@ -37,6 +55,19 @@
     <section id="record" hidden>
       <h2>Patient</h2>
       <p id="identity"></p>
+
+      <section id="record-review">
+        <h2>Review your record</h2>
+        <p class="muted">HealthLens checks the information returned by the connected health record. A review point is not a diagnosis, a confirmed error, or proof that care is missing.</p>
+        <h3>Data received</h3>
+        <ul id="source-status"></ul>
+        <h3 id="findings-heading">Record review points</h3>
+        <ul id="review-findings"></ul>
+        <h3>Questions for your next visit</h3>
+        <ul id="visit-questions"></ul>
+        <button id="copy-questions" type="button">Copy visit questions</button>
+        <p id="copy-status" role="status" class="muted"></p>
+      </section>
 
       <h2>Problems</h2>
       <ul id="problems"></ul>
@@ -67,6 +98,15 @@
     var params = new URLSearchParams(location.search);
     var cameBackFromAuth = params.has("code") || params.has("error") || params.has("state");
     var summary = null;
+    var visitQuestions = [];
+
+    const RECORD_SECTIONS = [
+      { key: "problems", resource: "Condition", label: "Conditions" },
+      { key: "allergies", resource: "AllergyIntolerance", label: "Allergies" },
+      { key: "medications", resource: "MedicationRequest", label: "Medication requests" },
+      { key: "immunizations", resource: "Immunization", label: "Immunizations" },
+      { key: "results", resource: "Observation", label: "Observations" }
+    ];
 
     FHIR.oauth2.ready()
       .then(function (client) {
@@ -85,36 +125,70 @@
     });
 
     document.getElementById("share").addEventListener("click", function () {
+      if (!summary || hasUnavailableSections(summary)) {
+        document.getElementById("share-status").textContent =
+          "Sharing is unavailable until all requested record sections can be retrieved.";
+        return;
+      }
       createHealthLink(summary).catch(function (error) {
         document.getElementById("share-status").textContent = error.message || String(error);
       });
     });
 
+    document.getElementById("copy-questions").addEventListener("click", async function () {
+      const status = document.getElementById("copy-status");
+      if (!visitQuestions.length) return;
+      try {
+        await navigator.clipboard.writeText(visitQuestions.map((q, i) =>
+          (i + 1) + ". " + q).join("\n"));
+        status.textContent = "Questions copied.";
+      } catch (error) {
+        status.textContent = "Could not copy automatically. Select and copy the questions above.";
+      }
+    });
+
     // The sandbox does not implement Patient/$summary. These reads are the
     // sections of an International Patient Summary, scoped to the signed-in patient.
-    function loadSummary(client) {
-      var id = client.patient.id;
-      return Promise.all([
+    async function loadSummary(client) {
+      const id = client.patient.id;
+      if (!id) throw new Error("No patient was selected.");
+
+      const [patient, ...sections] = await Promise.all([
         client.patient.read(),
-        search(client, "Condition", id),
-        search(client, "AllergyIntolerance", id),
-        search(client, "MedicationRequest", id),
-        search(client, "Immunization", id),
-        search(client, "Observation", id)
-      ]).then(function (rows) {
-        summary = {
-          patient: rows[0],
-          problems: rows[1],
-          allergies: rows[2],
-          medications: rows[3],
-          immunizations: rows[4],
-          results: rows[5]
-        };
-        return summary;
+        ...RECORD_SECTIONS.map(section => fetchSection(client, section, id))
+      ]);
+
+      const data = { patient: patient, retrieval: {} };
+      sections.forEach(section => {
+        data[section.key] = section.records;
+        data.retrieval[section.key] = { status: section.status };
       });
+      summary = data;
+      return data;
     }
 
-    
+    // Successful empty responses and failures are kept separate. This
+    // prevents an unsuccessful API call from being labeled a record gap.
+    async function fetchSection(client, section, id) {
+      try {
+        const records = await search(client, section.resource, id);
+        if (!Array.isArray(records)) throw new Error("Unexpected response type");
+        return {
+          key: section.key, records: records,
+          status: records.length ? "retrieved" : "empty"
+        };
+      } catch (error) {
+        console.warn(section.resource + " retrieval failed", error);
+        return { key: section.key, records: [], status: "unavailable" };
+      }
+    }
+
+    function hasUnavailableSections(data) {
+      return RECORD_SECTIONS.some(section =>
+        data.retrieval?.[section.key]?.status === "unavailable"
+      );
+    }
+
     function search(client, type, patientId) {
       return client.request(
         type + "?patient=" + encodeURIComponent(patientId) + "&_count=100",
@@ -139,19 +213,34 @@
         patient.birthDate || "birth date not recorded",
         formatAge(patient.birthDate)
       ].join(" · ");
-      fillList("problems", data.problems, function (item) { return codeText(item.code); });
-      fillList("allergies", data.allergies, function (item) { return codeText(item.code); });
-      fillList("medications", data.medications, medicationName);
-      fillList("immunizations", data.immunizations, function (item) { return codeText(item.vaccineCode); });
-      renderObservationGroups(data.results);
+      fillList("problems", data.problems, conditionLabel, data.retrieval.problems.status);
+      fillList("allergies", data.allergies, function (item) { return codeText(item.code); }, data.retrieval.allergies.status);
+      fillList("medications", data.medications, medicationLabel, data.retrieval.medications.status);
+      fillList("immunizations", data.immunizations, immunizationLabel, data.retrieval.immunizations.status);
+      renderObservationGroups(data.results, data.retrieval.results.status);
+      renderRecordReview(data);
+
+      const partial = hasUnavailableSections(data);
+      document.getElementById("share").disabled = partial;
+      if (partial) {
+        document.getElementById("share-status").textContent =
+          "Sharing paused: one or more requested record sections could not be retrieved.";
+      }
     }
 
-    function fillList(id, items, label) {
+    function fillList(id, items, label, status) {
       var list = document.getElementById(id);
       list.textContent = "";
+      if (status === "unavailable") {
+        var unavailable = document.createElement("li");
+        unavailable.className = "unavailable";
+        unavailable.textContent = "Unavailable — retrieval failed";
+        list.appendChild(unavailable);
+        return;
+      }
       if (!items.length) {
         var empty = document.createElement("li");
-        empty.textContent = "None recorded";
+        empty.textContent = "No records returned";
         list.appendChild(empty);
         return;
       }
@@ -365,10 +454,18 @@
     // Group by a standard LOINC code where available, otherwise another
     // coded identifier, falling back to display text for uncoded tests.
     // Grouping never removes records or modifies the raw FHIR resources.
-    function renderObservationGroups(observations) {
+    function renderObservationGroups(observations, status) {
       const container = document.getElementById("results");
       const heading = document.getElementById("results-heading");
       container.textContent = "";
+      if (status === "unavailable") {
+        heading.textContent = "Results (unavailable)";
+        const unavailable = document.createElement("li");
+        unavailable.className = "unavailable";
+        unavailable.textContent = "Unavailable — retrieval failed";
+        container.appendChild(unavailable);
+        return;
+      }
       heading.textContent = "Results (" + observations.length + ")";
 
       if (!observations.length) {
@@ -428,6 +525,251 @@
         listItem.appendChild(details);
         container.appendChild(listItem);
       });
+    }
+
+    // ================= HEALTHLENS RECORD REVIEW ENGINE =================
+    // These deterministic checks examine record structure and provenance.
+    // No disease diagnoses, clinical thresholds or treatment rules are used.
+
+    function codedKey(concept) {
+      const coding = (concept?.coding || []).find(c => c.code && c.system);
+      if (coding) return "coded:" + coding.system + "|" + coding.code;
+      const label = codeText(concept).trim().toLowerCase();
+      return label ? "label:" + label : null;
+    }
+
+    function codeHasValue(concept, code) {
+      return (concept?.coding || []).some(c => c.code === code);
+    }
+
+    function conditionLabel(item) {
+      const date = item.onsetDateTime || item.onsetPeriod?.start || item.recordedDate;
+      const status = codeText(item.clinicalStatus);
+      return [codeText(item.code) || "Condition",
+              status ? "Status: " + status : "Status not recorded",
+              date ? "Dated " + date : null].filter(Boolean).join(" · ");
+    }
+
+    function medicationLabel(item) {
+      return [medicationName(item),
+              "Request status: " + (item.status || "not recorded"),
+              item.authoredOn ? "Ordered " + item.authoredOn : null]
+        .filter(Boolean).join(" · ");
+    }
+
+    function immunizationLabel(item) {
+      return [codeText(item.vaccineCode) || "Immunization",
+              item.occurrenceDateTime || item.occurrenceString || "Date not recorded"]
+        .join(" · ");
+    }
+
+    function repeatedRecords(records, keyFn) {
+      const groups = new Map();
+      records.forEach(item => {
+        const key = keyFn(item);
+        if (!key) return;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(item);
+      });
+      return [...groups.values()].filter(group => group.length > 1);
+    }
+
+    function medicationKey(item) {
+      if (item.medicationReference?.reference) {
+        return "reference:" + item.medicationReference.reference;
+      }
+      return codedKey(item.medicationCodeableConcept);
+    }
+
+    function describeRepeated(groups, labelFn) {
+      const visible = groups.slice(0, 5).map(group =>
+        labelFn(group[0]) + " (" + group.length + " records)"
+      );
+      if (groups.length > 5) visible.push("and " + (groups.length - 5) + " more groups");
+      return visible.join("; ");
+    }
+
+    function hasObservationValue(item) {
+      return Object.keys(item).some(key =>
+        /^value[A-Z]/.test(key) && item[key] != null && item[key] !== ""
+      );
+    }
+
+    function observationHasRecordedContent(item) {
+      // Panels may refer to member observations without having a separate
+      // top-level value. Explicit absence reasons are not undocumented gaps.
+      return hasObservationValue(item) ||
+        Boolean(item.dataAbsentReason) ||
+        Boolean(item.component?.length) ||
+        Boolean(item.hasMember?.length);
+    }
+
+    function activeMedicationMissingDirections(item) {
+      return item.status === "active" &&
+        (!Array.isArray(item.dosageInstruction) || !item.dosageInstruction.length);
+    }
+
+    function analyzeRecord(data) {
+      const findings = [];
+      const questions = [];
+      const addFinding = (kind, title, description, question) => {
+        findings.push({ kind, title, description });
+        if (question) questions.push(question);
+      };
+      const available = key =>
+        data.retrieval?.[key]?.status === "retrieved" ||
+        data.retrieval?.[key]?.status === "empty";
+
+      RECORD_SECTIONS.forEach(section => {
+        if (!available(section.key)) {
+          addFinding("Data unavailable", section.label + " could not be retrieved",
+            "No assessment was made for this section. Reload the app to try retrieving it again.");
+        }
+      });
+
+      if (available("allergies") && !data.allergies.length) {
+        addFinding("Completeness", "No allergy records returned",
+          "The connected record returned no AllergyIntolerance resources. This does not mean there are no known allergies.",
+          "Can we confirm whether my allergy and intolerance information is up to date?");
+      }
+      if (available("medications") && !data.medications.length) {
+        addFinding("Completeness", "No medication requests returned",
+          "No prescription-order records were returned. This does not establish whether you take any medications.",
+          "Can we confirm whether my current medications are documented in my record?");
+      }
+      if (available("problems") && !data.problems.length) {
+        addFinding("Completeness", "No condition records returned",
+          "No Condition resources were returned. This may reflect the available record rather than your health history.",
+          "Is my problem list and health history up to date?");
+      }
+      if (available("immunizations") && !data.immunizations.length) {
+        addFinding("Completeness", "No immunization records returned",
+          "No Immunization resources were returned. Vaccinations may be recorded in another system.",
+          "Is my vaccination history documented here, or stored somewhere else?");
+      }
+
+      if (available("problems") && data.problems.length) {
+        const reviewable = data.problems.filter(item =>
+          !codeHasValue(item.verificationStatus, "entered-in-error") &&
+          !codeHasValue(item.verificationStatus, "refuted")
+        );
+        const repeated = repeatedRecords(reviewable, item => codedKey(item.code));
+        if (repeated.length) {
+          addFinding("Reconciliation", "Repeated condition entries",
+            describeRepeated(repeated, item => codeText(item.code) || "Condition") +
+            ". Repeated entries may represent separate episodes, updates, or records that need reconciliation; they are not confirmed duplicates.",
+            "Do the repeated condition entries represent different episodes or should any entries be reconciled?");
+        }
+        const missingStatus = reviewable.filter(item => !codeText(item.clinicalStatus));
+        if (missingStatus.length) {
+          addFinding("Completeness", "Condition status not recorded",
+            missingStatus.length + " condition record(s) lack a readable clinical status.",
+            "Can we clarify which of my listed conditions are current and which are historical?");
+        }
+      }
+
+      if (available("medications") && data.medications.length) {
+        const active = data.medications.filter(item => item.status === "active");
+        const repeatedActive = repeatedRecords(active, medicationKey);
+        if (repeatedActive.length) {
+          addFinding("Reconciliation", "Multiple active requests for the same medication",
+            describeRepeated(repeatedActive, medicationName) +
+            ". Separate prescriptions may be intentional, so this is a review point rather than a medication error.",
+            "Can we reconcile the multiple active requests and confirm which prescriptions are current?");
+        }
+        const missingDirections = active.filter(activeMedicationMissingDirections);
+        if (missingDirections.length) {
+          const names = [...new Set(missingDirections.map(medicationName))].slice(0, 5);
+          addFinding("Completeness", "Directions not returned for active prescriptions",
+            missingDirections.length + " active medication request(s) have no dosageInstruction returned: " +
+            names.join(", ") + ". Directions may be documented elsewhere.",
+            "Can we verify the directions for the prescriptions whose instructions are not visible in this record?");
+        }
+        questions.push("Can we review my medication requests against the medications I actually use?");
+      }
+
+      if (available("results") && data.results.length) {
+        const reviewable = data.results.filter(item =>
+          item.status !== "cancelled" && item.status !== "entered-in-error"
+        );
+        const undated = reviewable.filter(item =>
+          !observationDate(item) && !item.effectiveTiming
+        );
+        if (undated.length) {
+          addFinding("Completeness", "Measurement dates not returned",
+            undated.length + " observation record(s) have no measurement date in the supported effective date, period, instant, or timing fields.",
+            "Are measurement dates available for the results that do not have a date in this summary?");
+        }
+        const missingValue = reviewable.filter(item => !observationHasRecordedContent(item));
+        if (missingValue.length) {
+          addFinding("Completeness", "Observation values not returned",
+            missingValue.length + " observation record(s) have no returned value, component, member, or explicit absence reason. These may be incomplete records or other observation types.",
+            "Can we clarify whether results without a recorded value have additional information elsewhere?");
+        }
+      }
+
+      return { findings, questions: [...new Set(questions)] };
+    }
+
+    function renderRecordReview(data) {
+      const availability = document.getElementById("source-status");
+      availability.textContent = "";
+      RECORD_SECTIONS.forEach(section => {
+        const status = data.retrieval[section.key].status;
+        const li = document.createElement("li");
+        const label = document.createElement("span");
+        label.className = "source-label";
+        label.textContent = section.label;
+        const value = document.createElement("span");
+        value.className = "source-value source-" + status;
+        value.textContent = status === "unavailable" ? "Unavailable" :
+          status === "empty" ? "0 records returned" :
+          data[section.key].length + " records";
+        li.appendChild(label);
+        li.appendChild(value);
+        availability.appendChild(li);
+      });
+
+      const review = analyzeRecord(data);
+      const findings = document.getElementById("review-findings");
+      findings.textContent = "";
+      document.getElementById("findings-heading").textContent =
+        "Record review points (" + review.findings.length + ")";
+      if (!review.findings.length) {
+        const li = document.createElement("li");
+        li.textContent = "No review points were identified by these checks. Other record issues may still exist.";
+        findings.appendChild(li);
+      }
+      review.findings.forEach(finding => {
+        const li = document.createElement("li");
+        li.className = "finding";
+        const kind = document.createElement("span");
+        kind.className = "finding-kind";
+        kind.textContent = finding.kind;
+        const title = document.createElement("strong");
+        title.textContent = finding.title;
+        const description = document.createElement("p");
+        description.textContent = finding.description;
+        li.appendChild(kind);
+        li.appendChild(title);
+        li.appendChild(description);
+        findings.appendChild(li);
+      });
+      visitQuestions = review.questions;
+      const questions = document.getElementById("visit-questions");
+      questions.textContent = "";
+      if (!visitQuestions.length) {
+        const li = document.createElement("li");
+        li.textContent = "No record-specific questions generated by these checks.";
+        questions.appendChild(li);
+      }
+      visitQuestions.forEach(question => {
+        const li = document.createElement("li");
+        li.textContent = question;
+        questions.appendChild(li);
+      });
+      document.getElementById("copy-questions").disabled = !visitQuestions.length;
+      document.getElementById("copy-status").textContent = "";
     }
 
     function formatName(patient) {
