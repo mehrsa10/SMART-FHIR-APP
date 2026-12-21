@@ -657,6 +657,7 @@ function timelineRenderSelections() {
     remove.addEventListener("click",()=>{timelineToggleSelection(row,false);tl("visit-selection-status").textContent="Measurement removed.";});
     li.append(copy,remove);list.appendChild(li);
   }
+  if(typeof visitRefreshBrief==="function")visitRefreshBrief();
 }
 function timelineFocusPoint(index) {
   if(!timelineState.points.length)return;
