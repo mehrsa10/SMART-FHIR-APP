@@ -148,27 +148,32 @@
       </section>
       <section id="view-timeline" data-view="timeline" hidden aria-labelledby="timeline-title">
         <header class="page-heading timeline-heading">
-          <div><h1 id="timeline-title">Health Timeline</h1><p class="muted">Explore your recorded measurements and how they change over time.</p></div>
+          <div><h1 id="timeline-title">Health Timeline</h1><p class="muted">Explore your health history by category, then open the measurements you want to review.</p></div>
           <a class="button secondary" href="#visit" data-view-link="visit">Visit selections <span id="timeline-selected-count" aria-label="Selected measurements">0</span> <span aria-hidden="true">→</span></a>
         </header>
         <p id="timeline-source-status" class="timeline-source muted small" role="status"></p>
         <div class="timeline-layout">
           <aside class="panel timeline-picker" aria-labelledby="timeline-picker-title">
-            <div class="panel-heading"><div><h2 id="timeline-picker-title">Measurements</h2><p class="small muted">Choose a test or component.</p></div></div>
+            <div class="panel-heading"><div><h2 id="timeline-picker-title">Health categories</h2><p class="small muted">Open a category to see its measurements.</p></div></div>
             <div class="timeline-filters">
-              <label for="timeline-category">Category</label>
-              <select id="timeline-category"><option value="all">All categories</option></select>
               <label for="timeline-search">Find a measurement</label>
-              <input id="timeline-search" type="search" placeholder="Search by name or code">
+              <input id="timeline-search" type="search" placeholder="e.g. blood pressure or HbA1c">
               <p class="small muted" id="timeline-group-count" role="status"></p>
+              <button type="button" class="timeline-all-button" id="timeline-all-categories" aria-current="true">All health categories <span aria-hidden="true">→</span></button>
             </div>
-            <div id="timeline-measurements" class="timeline-measurements" aria-label="Measurement choices"></div>
+            <div id="timeline-measurements" class="timeline-measurements" aria-label="Health categories and measurement choices"></div>
             <p id="timeline-no-measurements" class="empty muted" hidden>No matching measurements.</p>
           </aside>
           <div class="timeline-main">
+            <section id="timeline-category-overview" class="panel timeline-category-overview">
+              <div class="panel-heading"><div><h2>Explore your health history</h2><p class="muted small">Latest recorded results by topic. These categories organize the record; they are not clinical assessments.</p></div></div>
+              <div id="timeline-category-cards" class="timeline-category-cards"></div>
+              <p id="timeline-category-empty" class="empty muted" hidden>No available health categories.</p>
+            </section>
+            <div id="timeline-detail" class="timeline-detail" hidden>
             <section class="panel timeline-chart-panel">
               <div class="panel-heading timeline-chart-header">
-                <div><h2 id="timeline-measurement-name">Choose a measurement</h2><p class="muted small" id="timeline-measurement-context"></p></div>
+                <div><h2 id="timeline-measurement-name" tabindex="-1">Choose a measurement</h2><p class="muted small" id="timeline-measurement-context"></p></div>
                 <div class="timeline-series-control"><label for="timeline-series">Chart unit</label><select id="timeline-series" disabled><option value="">No chartable values</option></select></div>
               </div>
               <div class="timeline-range-controls">
@@ -186,11 +191,13 @@
                 <p id="timeline-date-error" class="error small" role="alert" hidden></p>
               </div>
               <div class="timeline-chart-body">
-                <div class="timeline-metric-row">
+                <div class="timeline-metric-row" id="timeline-single-metrics">
                   <div><p class="muted small">Latest charted result in range</p><p id="timeline-latest" class="timeline-big-value">—</p><p id="timeline-latest-date" class="muted small"></p></div>
                   <div class="timeline-comparison"><p class="muted small">Change across selected dates</p><p id="timeline-change" class="timeline-change-value">—</p><p id="timeline-change-note" class="small muted"></p></div>
                 </div>
+                <div id="timeline-bp-metrics" class="timeline-bp-metrics" hidden></div>
                 <div id="timeline-chart-container" class="timeline-chart-container" hidden>
+                  <div id="timeline-bp-legend" class="timeline-bp-legend" hidden><span><i class="bp-legend-line bp-systolic" aria-hidden="true"></i>Systolic</span><span><i class="bp-legend-line bp-diastolic" aria-hidden="true"></i>Diastolic</span></div>
                   <canvas id="timeline-chart" role="img" aria-label="Measurement history chart; exact values are in the table below"></canvas>
                   <div class="timeline-point-controls">
                     <button id="timeline-point-prev" type="button" class="button secondary" aria-label="Previous charted measurement">←</button>
@@ -217,6 +224,7 @@
               <p class="small muted">This summary is calculated from your record, not generated by AI. Differences do not establish clinical significance.</p>
               <a href="#visit" data-view-link="visit" class="text-link">Open visit preparation <span aria-hidden="true">→</span></a>
             </section>
+            </div>
             <details class="panel timeline-all-results">
               <summary>Browse all original observation groups</summary>
               <div class="panel-heading"><div><h2 id="results-heading">Results</h2><p class="small muted">Original grouped record, including panels, uncoded and undated entries.</p></div></div>
