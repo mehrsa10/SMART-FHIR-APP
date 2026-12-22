@@ -273,7 +273,7 @@ select,input[type=search],textarea{max-width:100%;min-height:44px;border:1px sol
 
 /* Sprint 3.1 — calm two-step visit flow and sign-in gate.
    Existing HealthLens tokens, no new dependency. */
-:root{--healthlens-release:4.2}
+:root{--healthlens-release:5.0}
 .auth-gate{min-height:100vh;display:grid;place-items:center;padding:28px}
 .auth-card{width:min(100%,440px);padding:32px;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);display:grid;gap:16px}
 .auth-card h1{font-size:26px;line-height:1.2}
@@ -394,3 +394,38 @@ select,input[type=search],textarea{max-width:100%;min-height:44px;border:1px sol
 .ai-all-facts .insight-facts{margin-top:8px}
 .ai-privacy-panel{margin-top:20px}
 .ai-prompt-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;padding:12px;background:var(--surface-muted);border:1px solid var(--border);border-radius:6px;font:12px/1.5 ui-monospace,monospace;margin-top:12px}
+
+/* Sprint 5 — a straightforward settings workspace. */
+.privacy-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,0.78fr);gap:20px;align-items:start}
+.privacy-layout .privacy-panel{margin:0;display:grid;gap:12px;min-width:0}
+.privacy-layout .privacy-panel:last-child{grid-column:1/-1}
+.privacy-section-heading{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.privacy-connected{font-size:12px;color:var(--accent);display:inline-flex;align-items:center;gap:6px}
+.privacy-settings{margin:0}
+.privacy-settings div{grid-template-columns:minmax(110px,0.85fr) minmax(0,1.3fr);gap:10px;padding:12px 0}
+.privacy-settings dt{font-size:13px}.privacy-settings dd{font-size:13px}
+.privacy-resource-table{font-size:13px}
+.privacy-resource-table th[scope="row"]{font-weight:550;text-align:left}
+.privacy-resource-table th,.privacy-resource-table td{padding:10px 10px}
+.privacy-resource-name{display:block;color:var(--ink-muted);font-size:11px;font-weight:400;overflow-wrap:anywhere}
+.privacy-resource-table td:last-child,.privacy-resource-table thead th:last-child{text-align:right}
+.privacy-count{font-variant-numeric:tabular-nums}
+.privacy-subheading{font-size:15px;margin-top:2px}
+.privacy-disclosure,.share-review{border-top:1px solid var(--border);padding-top:10px}
+.privacy-disclosure>summary,.share-review>summary{font-size:13px;color:var(--accent);font-weight:600;cursor:pointer;padding:4px 0}
+.privacy-disclosure[open]>summary,.share-review[open]>summary{margin-bottom:8px}
+.privacy-scope-text{overflow-wrap:anywhere;word-break:break-word}
+.privacy-consent-row{display:flex;align-items:flex-start;gap:12px;padding:14px;border:1px solid var(--border);border-radius:6px;background:var(--surface-muted);cursor:pointer}
+.privacy-consent-row input{width:19px;height:19px;margin:2px 0;accent-color:var(--accent)}
+.privacy-consent-row span{display:grid;gap:3px;font-size:14px}
+.privacy-consent-row small{font-size:12px;color:var(--ink-muted)}
+.privacy-control-row{display:flex;align-items:center;justify-content:space-between;gap:20px;border-top:1px solid var(--border);padding:14px 0}
+.privacy-control-row h3{font-size:15px;margin-bottom:4px}
+.privacy-control-row .button{flex-shrink:0}
+.privacy-notice{border-left:3px solid var(--warning-ink);background:var(--surface-muted);padding:12px;overflow-wrap:anywhere}
+.privacy-notice .actions{margin-top:10px}
+.privacy-sharing-state{font-weight:550;font-size:14px}
+.share-resource-preview{list-style:none;padding:0;margin:8px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;font-size:13px;color:var(--ink-muted)}
+#privacy-last-shared:empty,#privacy-reset-feedback:empty{display:none}
+@media(max-width:1024px){.privacy-layout{grid-template-columns:1fr}}
+@media(max-width:560px){.privacy-settings div{grid-template-columns:1fr;gap:4px}.privacy-control-row{align-items:flex-start;flex-direction:column;gap:10px}.share-resource-preview{grid-template-columns:1fr}.privacy-resource-table th,.privacy-resource-table td{padding:10px 6px}}

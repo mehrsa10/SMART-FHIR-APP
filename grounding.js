@@ -3,7 +3,7 @@
 // discussion intents. All statements of recorded fact are rendered from the
 // original structured fields; the model cannot add an unsupported diagnosis,
 // causal claim, treatment recommendation, urgency label, or numerical value.
-const GROUNDING_RELEASE="4.2";
+const GROUNDING_RELEASE="5.0";
 const GROUND_MAX_TOPICS=3;
 const GROUND_SECTION_LIMIT={problems:4,medications:3,allergies:1,immunizations:1};
 const GROUND_CONTEXT_TYPES=new Set(["condition","medication","measurement","allergy","immunization"]);

@@ -1,7 +1,7 @@
 // Sprint 4.2: source-grounded explanations and clinical discussion synthesis.
 // The model reads selected clinical fields; the UI renders validated evidence.
 // No clinical threshold, diagnosis, predicted risk, or medication advice.
-const INSIGHT_RELEASE="4.2";
+const INSIGHT_RELEASE="5.0";
 const insightState={
   consentRevision:0,
   overview:{revision:0,key:null,items:[],defaults:[],available:false,mode:"record",order:[]},
@@ -228,6 +228,7 @@ function insightConsentChanged(checked){
   ix("ai-synthetic").checked=!!checked;
   insightState.consentRevision++;
   if(!checked){
+    interruptRevokedAI();
     resetAIOutput();groundClearPreview();
     for(const scope of Object.keys(INSIGHT_UI)){
       const state=insightState[scope];state.mode="record";state.order=state.defaults.slice();state.synthesis=[];

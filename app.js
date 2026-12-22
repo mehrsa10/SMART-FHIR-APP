@@ -6,6 +6,7 @@ var visitQuestions = [];
 var shareGeneration = 0;
 var shareBusy = false;
 var activeShareLink = "";
+let sessionEnding=false;
 const SESSION_MARKER = "healthlens-connected";
 
 // AI stays optional; the original app never waits for a model download.
@@ -33,20 +34,24 @@ function startHealthLens() {
   window.healthLensBootStarted=true;
   if(window.healthLensAssetFailed)return;
   // Detect an old stylesheet or visit module even when its URL returned 200.
-  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="4.2";
-  const modulesReady=typeof TIMELINE_RELEASE!=="undefined"&&TIMELINE_RELEASE==="4.2"&&
-    typeof DASHBOARD_RELEASE!=="undefined"&&DASHBOARD_RELEASE==="4.2"&&
-    typeof VISIT_RELEASE!=="undefined"&&VISIT_RELEASE==="4.2"&&
-    typeof INSIGHT_RELEASE!=="undefined"&&INSIGHT_RELEASE==="4.2"&&
-    typeof GROUNDING_RELEASE!=="undefined"&&GROUNDING_RELEASE==="4.2";
-  if(!styleReady||!modulesReady||typeof visitSetEditing!=="function"||typeof insightInitialize!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 4.2 files, then refresh.");return;}
+  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="5.0";
+  const modulesReady=typeof TIMELINE_RELEASE!=="undefined"&&TIMELINE_RELEASE==="5.0"&&
+    typeof DASHBOARD_RELEASE!=="undefined"&&DASHBOARD_RELEASE==="5.0"&&
+    typeof VISIT_RELEASE!=="undefined"&&VISIT_RELEASE==="5.0"&&
+    typeof INSIGHT_RELEASE!=="undefined"&&INSIGHT_RELEASE==="5.0"&&
+    typeof GROUNDING_RELEASE!=="undefined"&&GROUNDING_RELEASE==="5.0"&&
+    typeof PRIVACY_RELEASE!=="undefined"&&PRIVACY_RELEASE==="5.0";
+  if(!styleReady||!modulesReady||typeof visitSetEditing!=="function"||typeof insightInitialize!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 5 files, then refresh.");return;}
   let expectedSession=cameBackFromAuth;
   try { expectedSession=expectedSession||sessionStorage.getItem(SESSION_MARKER)==="1"; } catch (_) {}
   document.getElementById("auth-title").textContent=expectedSession?"Connecting your health record":"Opening HealthLens";
   document.getElementById("auth-loading").textContent=expectedSession?"Retrieving your sandbox record…":"Checking your connection…";
   document.getElementById("auth-loading").hidden=false;
-  try { initializeWorkspace(); visitInitialize(); insightInitialize(); }
+  try { initializeWorkspace(); visitInitialize(); insightInitialize(); privacyInitialize(); }
   catch (_) { showError(); return; }
+  try{
+    if(sessionStorage.getItem(PRIVACY_SIGNED_OUT)==="1"&&!cameBackFromAuth){showLanding();return;}
+  }catch(_){}
   if (!window.FHIR) { showError(); return; }
   Promise.resolve().then(()=>FHIR.oauth2.ready()).then(client=>{
     document.getElementById("auth-title").textContent="Connecting your health record";
@@ -67,9 +72,27 @@ function showLanding() {
 }
 
 function returnHome() {
-  try { sessionStorage.clear(); } catch (_) {}
-  location.href="./";
+  sessionEnding=true;
+  document.getElementById("record").hidden=true;
+  shareGeneration++;shareBusy=false;activeShareLink="";
+  document.getElementById("share-link").value="";
+  document.getElementById("qr").textContent="";
+  document.getElementById("share-result").hidden=true;
+  // Leaving the page must still work if a cached module failed to load.
+  try{if(typeof insightConsentChanged==="function")insightConsentChanged(false);}catch(_){}
+  try{
+    if(typeof privacyClearSmartStorage==="function")privacyClearSmartStorage();
+    else {sessionStorage.removeItem(SESSION_MARKER);sessionStorage.setItem("healthlens-signed-out","1");}
+  }catch(_){}
+  summary=null;
+  if(typeof location.replace==="function")location.replace("./");
+  else location.href="./";
 }
+// A restored page can contain old clinical content. Re-resolve the session.
+window.addEventListener("pagehide",()=>{document.getElementById("record").hidden=true;});
+window.addEventListener("pageshow",event=>{
+  if(event.persisted){document.getElementById("record").hidden=true;location.reload?.();}
+});
 
 document.getElementById("sign-out").addEventListener("click", function (event) {
   event.preventDefault();
@@ -86,16 +109,21 @@ document.getElementById("share").addEventListener("click", async function () {
   }
   const generation=shareGeneration;
   shareBusy=true;
+  privacyShareStarted();
   this.disabled=true;
   this.textContent="Creating health link…";
   try { await createHealthLink(summary,generation); }
   catch (_) {
-    if(generation===shareGeneration)document.getElementById("share-status").textContent="Could not create the health link. Please try again.";
+    if(generation===shareGeneration){
+      document.getElementById("share-status").textContent="Could not confirm health link creation. Please try again.";
+      privacyShareFailed();
+    }
   } finally {
     if(generation===shareGeneration){
       shareBusy=false;
       this.textContent="Create health link";
       this.disabled=!!activeShareLink||!summary||hasUnavailableSections(summary);
+      privacyRenderSharing();
     }
   }
 });
@@ -128,6 +156,8 @@ async function loadSummary(client) {
     data[section.key] = section.records;
     data.retrieval[section.key] = { status: section.status };
   });
+  if(sessionEnding)throw new Error("Session ended");
+  privacyCaptureConnection(client);
   summary = data;
   return data;
 }
@@ -143,7 +173,7 @@ async function fetchSection(client, section, id) {
       status: records.length ? "retrieved" : "empty"
     };
   } catch (error) {
-    console.warn(section.resource + " retrieval failed", error);
+    console.warn(section.resource + " retrieval failed.");
     return { key: section.key, records: [], status: "unavailable" };
   }
 }
@@ -162,13 +192,13 @@ function search(client, type, patientId) {
       flat: true
     }
   ).then(function (resources) {
-    console.log(type + ": " + resources.length + " records retrieved");
     return resources;
   });
 }
 
 
 function showSummary(data) {
+  if(sessionEnding)return;
   document.getElementById("signed-out").hidden = true;
   document.getElementById("record").hidden = true;
   var patient = data.patient;
@@ -187,14 +217,16 @@ function showSummary(data) {
   renderDashboard(data);
   visitLoad(data);
   insightLoadRecord(data);
+  privacyNewRecord();
   resetShare(data);
+  privacyRender(data);
   // Go straight to Overview on callback. Preserve the SMART client's own
   // URL/session handling (path, query parameters and history state).
   if(cameBackFromAuth){
     history.replaceState(history.state,"","#overview");
   }
   openCurrentView();
-  try { sessionStorage.setItem(SESSION_MARKER,"1"); } catch (_) {}
+  try { sessionStorage.setItem(SESSION_MARKER,"1");sessionStorage.removeItem(PRIVACY_SIGNED_OUT); } catch (_) {}
   document.documentElement?.setAttribute("data-healthlens-ready","");
   document.getElementById("auth-gate").hidden=true;
   document.getElementById("auth-loading").hidden=true;
@@ -230,7 +262,7 @@ function fillList(id, items, label, status) {
 // https://hl7.org/fhir/uv/smart-health-cards-and-links/links-specification.html
 function resetShare(data) {
   shareGeneration++;shareBusy=false;activeShareLink="";
-  const partial=hasUnavailableSections(data);
+  const partial=!data||hasUnavailableSections(data);
   const button=document.getElementById("share");
   button.hidden=false;button.disabled=partial;button.textContent="Create health link";
   document.getElementById("share-result").hidden=true;
@@ -241,11 +273,13 @@ function resetShare(data) {
   document.getElementById("copy-share-link").disabled=true;
   document.getElementById("share-copy-status").textContent="";
   document.getElementById("share-status").textContent=partial?"Sharing unavailable: some record sections could not be retrieved. Reconnect to try again.":"";
+  privacyRenderSharing();
 }
 
 function showShareResult(viewer,generation) {
-  if(generation!==shareGeneration)return;
+  if(generation!==shareGeneration||sessionEnding)return;
   activeShareLink=viewer;
+  privacyShareSucceeded();
   const box=document.getElementById("share-link");
   box.value=viewer;box.hidden=false;
   document.getElementById("share-result").hidden=false;
@@ -798,7 +832,8 @@ function updateAIButton() {
 function resetAIOutput() {
   displayedAIPlan = null;
   document.getElementById("ai-output").hidden = true;
-  document.getElementById("ai-copy-status").textContent = "";
+  for(const id of ["ai-plan-title","ai-plan-opening","ai-plan-questions","ai-fallback-note","ai-copy-status"])document.getElementById(id).textContent="";
+  document.getElementById("visit-apply-ai").hidden=true;
   const status = document.getElementById("ai-status");
   if (!groundRecordCatalog(visitState.data,aiCandidates).length) {
     status.textContent = "No record-specific visit questions are available yet.";
@@ -867,6 +902,7 @@ async function getAIEngine() {
 
 // Let the model return concise evidence directives without a JSON grammar engine.
 async function aiValidatedCompletion(engine,messages,validate,current,status,maxTokens=100) {
+  try{
   for(let attempt=0;attempt<2;attempt++){
     if(!current())return null;
     if(attempt)status.textContent="The model returned an unsupported answer. Retrying once…";
@@ -886,6 +922,17 @@ async function aiValidatedCompletion(engine,messages,validate,current,status,max
     catch (_) { /* retry once, without providing previous generated content */ }
   }
   throw aiFailure("INVALID_OUTPUT");
+  }finally{
+    // Clear the library chat context where supported, not cached model files.
+    try{if(typeof engine.resetChat==="function")await engine.resetChat(false);}
+    catch(_){aiEnginePromise=null;}
+  }
+}
+function interruptRevokedAI(){
+  const pending=aiEnginePromise, job=aiJobIsCurrent;
+  if(aiBusy&&pending)Promise.resolve(pending).then(async engine=>{
+    if(aiBusy&&aiJobIsCurrent===job&&!job()&&typeof engine.interruptGenerate==="function")await engine.interruptGenerate();
+  }).catch(()=>{});
 }
 function buildAIMessages(catalog,focus,data=visitState.data) {
   return groundMessages("visit",catalog,data,focus);

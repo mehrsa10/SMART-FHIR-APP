@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#F6F7F3">
   <title>HealthLens | Your health record</title>
   <!-- Hide inactive screens before even the external stylesheet has loaded. -->
@@ -15,7 +16,7 @@
         document.getElementById("auth-gate").hidden=false;
         document.getElementById("auth-loading").hidden=true;
         document.getElementById("error").hidden=false;
-        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 4.2 files were uploaded, then refresh.";
+        document.getElementById("error").textContent="HealthLens could not start. Make sure all Sprint 5 files were uploaded, then refresh.";
         document.getElementById("auth-actions").hidden=false;
       }
     },{once:true});
@@ -29,7 +30,7 @@
           document.getElementById("record").hidden = true;
           document.getElementById("auth-loading").hidden = true;
           document.getElementById("error").hidden = false;
-          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 4.2 files have been uploaded.";
+          document.getElementById("error").textContent = "HealthLens could not load all its files. Refresh after all Sprint 5 files have been uploaded.";
           document.getElementById("auth-actions").hidden = false;
         }
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", report, {once:true});
@@ -37,15 +38,16 @@
       }
     }, true);
   </script>
-  <link rel="stylesheet" href="styles.css?v=4.2.0" data-healthlens-asset="styles">
+  <link rel="stylesheet" href="styles.css?v=5.0.0" data-healthlens-asset="styles">
   <script defer src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.2/bundle/fhir-client.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-  <script defer src="timeline.js?v=4.2.0" data-healthlens-asset="timeline.js"></script>
-  <script defer src="dashboard.js?v=4.2.0" data-healthlens-asset="dashboard.js"></script>
-  <script defer src="visit.js?v=4.2.0" data-healthlens-asset="visit.js"></script>
-  <script defer src="grounding.js?v=4.2.0" data-healthlens-asset="grounding.js"></script>
-  <script defer src="insights.js?v=4.2.0" data-healthlens-asset="insights.js"></script>
-  <script defer src="app.js?v=4.2.0" data-healthlens-asset="app.js"></script>
+  <script defer src="timeline.js?v=5.0.0" data-healthlens-asset="timeline.js"></script>
+  <script defer src="dashboard.js?v=5.0.0" data-healthlens-asset="dashboard.js"></script>
+  <script defer src="visit.js?v=5.0.0" data-healthlens-asset="visit.js"></script>
+  <script defer src="grounding.js?v=5.0.0" data-healthlens-asset="grounding.js"></script>
+  <script defer src="insights.js?v=5.0.0" data-healthlens-asset="insights.js"></script>
+  <script defer src="privacy.js?v=5.0.0" data-healthlens-asset="privacy.js"></script>
+  <script defer src="app.js?v=5.0.0" data-healthlens-asset="app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#auth-gate">Skip to content</a>
@@ -347,7 +349,13 @@
               <p>Give your clinician a SMART Health Link they can open, or show them a QR code at your appointment.</p>
             </div>
             <div class="visit-share-body">
-              <p class="small muted">This link contains your retrieved health summary, not your visit questions. It hosts the encrypted summary on a public demo server. Anyone with the link can access it. Use fictional sandbox records only and share only with your intended recipient.</p>
+              <p class="small muted">Create a link to your retrieved fictional health record. The encrypted file is hosted on a public demo server. Anyone who has the link can access the record.</p>
+              <details class="share-review">
+                <summary>See what will be shared</summary>
+                <p id="share-review-count" class="small muted"></p>
+                <ul id="share-resource-preview" class="share-resource-preview"></ul>
+                <p class="small muted">Includes the patient profile and full returned clinical resources, not your typed visit questions, selection list, or AI prompt. This is not anonymized. No passcode or expiry is configured by HealthLens. Link creation uploads the encrypted summary to api.vaxx.link; access uses the demo viewer at viewer.tcpdev.org.</p>
+              </details>
               <button id="share" class="button primary" type="button" disabled>Create health link</button>
               <p id="share-status" class="small muted" role="status" aria-live="polite"></p>
               <div id="share-result" class="visit-share-result" hidden>
@@ -355,7 +363,8 @@
                 <div class="visit-share-link-box">
                   <label for="share-link" class="visit-field-label">Your SMART Health Link</label>
                   <textarea id="share-link" readonly aria-label="Shareable SMART Health Link" rows="3" hidden></textarea>
-                  <button id="copy-share-link" type="button" class="button primary" disabled>Copy health link</button>
+                  <div class="actions"><button id="copy-share-link" type="button" class="button primary" disabled>Copy health link</button><button id="share-forget-link" class="button secondary" type="button" disabled>Remove from this page</button></div>
+                  <p class="small muted">Removing from this page does not deactivate the external link or delete copies.</p>
                   <p id="share-copy-status" class="small muted" role="status" aria-live="polite"></p>
                 </div>
               </div>
@@ -395,31 +404,78 @@
         </div>
       </section>
       <section id="view-privacy" data-view="privacy" hidden aria-labelledby="privacy-title">
-        <header class="page-heading"><div><h1 id="privacy-title">Privacy &amp; Data</h1><p class="muted">Know what is connected and how your record is used.</p></div></header>
-        <section class="panel content-panel privacy-panel">
-          <h2>Connected data</h2>
-          <dl class="settings-list"><div><dt>Source</dt><dd>SMART Health IT R4 sandbox · fictional patient data</dd></div><div><dt>Access</dt><dd>Read-only patient-scoped requests. This application does not modify the connected record.</dd></div><div><dt>Requested resource scopes</dt><dd>Patient, Condition, AllergyIntolerance, MedicationRequest, Immunization and Observation (read). Also requests launch/patient, openid and fhirUser.</dd></div><div><dt>Local AI</dt><dd id="privacy-ai-state">Not opted in. The model is optional and runs locally in supported browsers.</dd></div><div><dt>Sharing</dt><dd>A SMART Health Link is created only when requested. The encrypted summary is hosted by a public demo server.</dd></div></dl>
-          <div class="actions"><button id="manage-ai" class="button secondary" type="button">Manage AI consent</button><button id="privacy-signout" class="button secondary" type="button">Sign out</button></div>
-        </section>
-        <section class="panel content-panel privacy-panel ai-privacy-panel">
-          <h2>What local AI can see</h2>
-          <label class="checkbox-row"><input id="privacy-ai-consent" type="checkbox"> Enable local AI for this fictional patient (all workspace pages).</label>
-          <p class="muted small">Only for fictional SMART sandbox records, after you opt in and request generation. Each page sends a limited clinical digest to the model running in your browser, not the complete FHIR record.</p>
-          <dl class="settings-list">
-            <div><dt>Overview and visit preparation</dt><dd>Selected condition, medication, allergy and immunization labels and statuses; available clinical dates, structured dose/route/timing, comparable test readings, source flags and reference intervals; record completeness categories.</dd></div>
-            <div><dt>Health Timeline</dt><dd>Up to eight charted readings per selected series, including endpoints if available, actual values and dates, source flags and supported reference information. Filters determine the included series.</dd></div>
-            <div><dt>Excluded from prompts</dt><dd>Patient names and direct identity fields, birth dates, resource IDs, addresses, authentication tokens, full FHIR resources, narrative notes, free-text prescription directions and questions you type. Clinical labels and dates may still be sensitive; this is not a de-identification system.</dd></div>
-            <div><dt>Model and connection</dt><dd>Qwen2.5 0.5B through WebLLM. A first-use model download contacts external model/library hosts; prompts run in the browser, not a paid inference API. No clinical data is intentionally sent to those hosts. This prototype is not approved for real patient records.</dd></div>
-            <div><dt>Generated content</dt><dd>The model selects and connects allowed evidence and discussion intents. HealthLens fills in record facts and questions from that selection. This cannot assess diagnosis, clinical urgency, causation, or treatment.</dd></div>
-          </dl>
-          <p id="ai-prompt-scope" class="small muted" role="status">No local AI request in this consent session.</p>
-          <details id="ai-prompt-details" class="visit-inner-details" hidden>
-            <summary>Inspect clinical context prepared for the model</summary>
-            <pre id="ai-prompt-preview" class="ai-prompt-preview" tabindex="0"></pre>
-          </details>
-          <p class="small muted">Consent can be withdrawn on any AI page. It clears current AI previews and unapplied suggestions; questions already added to your agenda are kept until removed or you sign out. Model files can remain cached by the browser.</p>
-          <p class="small muted">HealthLens build 4.2</p>
-        </section>
+        <header class="page-heading"><div><h1 id="privacy-title">Privacy &amp; Data</h1><p class="muted">See what HealthLens can access, how your information is used, and manage this session.</p></div></header>
+        <div class="privacy-layout">
+          <section class="panel content-panel privacy-panel" aria-labelledby="privacy-connection-title">
+            <div class="privacy-section-heading"><div><h2 id="privacy-connection-title">Connected record</h2><p class="small muted">SMART Health IT R4 sandbox · fictional data only.</p></div><span class="privacy-connected"><span class="status-dot"></span> Connected</span></div>
+            <dl class="settings-list privacy-settings">
+              <div><dt>Source server</dt><dd id="privacy-source-origin"></dd></div>
+              <div><dt>How HealthLens uses access</dt><dd>Read-only, patient-scoped requests. No record is modified or written back.</dd></div>
+              <div><dt>Last retrieved</dt><dd id="privacy-last-retrieved"></dd></div>
+            </dl>
+            <h3 class="privacy-subheading">What was received</h3>
+            <p id="privacy-record-total" class="small muted"></p>
+            <div class="table-wrap"><table class="privacy-resource-table"><thead><tr><th scope="col">Resource</th><th scope="col">Response</th><th scope="col">Count</th></tr></thead><tbody id="privacy-resource-list"></tbody></table></div>
+            <p id="privacy-partial" class="privacy-notice small" hidden>Some requests failed. Unavailable is not the same as no records returned.</p>
+            <details class="privacy-disclosure">
+              <summary>Authorization permissions</summary>
+              <dl class="settings-list privacy-settings">
+                <div><dt>Requested scopes</dt><dd id="privacy-requested-scopes" class="privacy-scope-text"></dd></div>
+                <div><dt>Granted scopes reported by server</dt><dd id="privacy-granted-scopes" class="privacy-scope-text"></dd></div>
+              </dl>
+              <p class="small muted">The authorization server decides the actual grant. Grants can differ from requests; successful retrieval does not establish the full grant. To change connection permissions, sign out and reconnect through the SMART sandbox. HealthLens cannot revoke the server's authorization from here.</p>
+            </details>
+          </section>
+          <section class="panel content-panel privacy-panel ai-privacy-panel" aria-labelledby="privacy-ai-title">
+            <h2 id="privacy-ai-title">Local AI</h2>
+            <p id="privacy-ai-state" class="small muted" role="status">Not opted in. The model is optional and runs on supported devices.</p>
+            <label class="privacy-consent-row"><input id="privacy-ai-consent" type="checkbox"><span><strong>Enable local AI</strong><small>For this fictional patient, across all workspace pages.</small></span></label>
+            <p class="small muted">AI is optional. The model only runs after you request generation. It uses selected clinical facts; direct identity fields and your personal questions are excluded.</p>
+            <details class="privacy-disclosure">
+              <summary>What the model can see</summary>
+              <dl class="settings-list privacy-settings">
+                <div><dt>Overview and visit preparation</dt><dd>Selected condition, medication, allergy and immunization labels and statuses; clinical dates, structured dose/route/timing, comparable test readings, source flags, reference intervals and record completeness categories.</dd></div>
+                <div><dt>Health Timeline</dt><dd>Up to eight charted readings per selected series, including endpoints if available, values, dates, source flags and supported reference data.</dd></div>
+                <div><dt>Excluded from prompts</dt><dd>Patient identity fields, birth dates, resource IDs, addresses, authentication tokens, full FHIR resources, narrative notes, free-text directions and personal questions. Clinical fields may still be sensitive; this is not de-identification.</dd></div>
+                <div><dt>Model and connection</dt><dd>Qwen2.5 0.5B through WebLLM. Model/library downloads contact external hosts; inference runs in the browser. No paid inference API is used. No clinical data is intentionally sent to those hosts.</dd></div>
+                <div><dt>Generated content</dt><dd>Evidence-linked discussion topics, not diagnosis, clinical urgency, causation or treatment.</dd></div>
+              </dl>
+            </details>
+            <p id="ai-prompt-scope" class="small muted" role="status">No local AI request in this consent session.</p>
+            <details id="ai-prompt-details" class="privacy-disclosure" hidden>
+              <summary>Inspect clinical context prepared for the model</summary>
+              <pre id="ai-prompt-preview" class="ai-prompt-preview" tabindex="0"></pre>
+            </details>
+            <p class="small muted">Turning AI off clears its previews and unapplied suggestions and prevents late results from appearing. Already accepted questions stay in your agenda until removed, reset or sign-out. Model downloads may remain cached.</p>
+          </section>
+          <section class="panel content-panel privacy-panel" aria-labelledby="privacy-share-title">
+            <h2 id="privacy-share-title">Shared health links</h2>
+            <p id="privacy-share-status" class="privacy-sharing-state" role="status"></p>
+            <p id="privacy-share-count" class="small muted"></p>
+            <p id="privacy-last-shared" class="small muted"></p>
+            <p class="small muted">A link gives its holder access to the encrypted fictional summary while the external service serves it. This demo does not offer verified remote revocation, passcodes or configured expiry. Removing the local link or signing out does not revoke it or delete recipient copies. Only share with your intended recipient.</p>
+            <div class="actions"><a class="button secondary" href="#visit" data-view-link="visit">Open sharing in visit preparation</a><button id="privacy-forget-link" class="button secondary" type="button" disabled>Remove local link</button></div>
+          </section>
+          <section class="panel content-panel privacy-panel" aria-labelledby="privacy-session-title">
+            <h2 id="privacy-session-title">This browser session</h2>
+            <p class="small muted">The workspace keeps returned records, visit selections and AI context in this page's memory. The SMART client stores session authorization data for the tab. Model files may be cached. Copied or downloaded material exists outside this workspace.</p>
+            <div class="privacy-control-row">
+              <div><h3>Reset workspace</h3><p class="small muted">Clear AI consent and local previews, visit edits and selected readings, and remove any displayed link. Restore standard questions; keep the connected record.</p></div>
+              <button id="privacy-reset-open" class="button secondary" type="button">Reset workspace</button>
+            </div>
+            <div id="privacy-reset-confirm" class="privacy-notice" hidden>
+              <strong>Reset your local workspace?</strong>
+              <p class="small">Custom questions and selections will be lost. Previously created external links and copies are not revoked.</p>
+              <div class="actions"><button id="privacy-reset-cancel" class="button secondary" type="button">Keep my workspace</button><button id="privacy-reset-accept" class="button primary" type="button">Reset local workspace</button></div>
+            </div>
+            <p id="privacy-reset-feedback" class="small muted" role="status"></p>
+            <div class="privacy-control-row">
+              <div><h3>Sign out of HealthLens</h3><p class="small muted">Leave this workspace and clear this app's local SMART session where supported. This does not sign out of the sandbox itself, revoke server authorization or revoke links.</p></div>
+              <button id="privacy-signout" class="button primary" type="button">Sign out</button>
+            </div>
+            <p class="small muted">HealthLens build 5.0</p>
+          </section>
+        </div>
       </section>
       <footer class="workspace-footer">HealthLens · Synthetic-data prototype. For record review and visit preparation, not diagnosis or treatment.</footer>
     </main>
