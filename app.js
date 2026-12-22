@@ -34,14 +34,14 @@ function startHealthLens() {
   window.healthLensBootStarted=true;
   if(window.healthLensAssetFailed)return;
   // Detect an old stylesheet or visit module even when its URL returned 200.
-  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="5.0";
-  const modulesReady=typeof TIMELINE_RELEASE!=="undefined"&&TIMELINE_RELEASE==="5.0"&&
-    typeof DASHBOARD_RELEASE!=="undefined"&&DASHBOARD_RELEASE==="5.0"&&
-    typeof VISIT_RELEASE!=="undefined"&&VISIT_RELEASE==="5.0"&&
-    typeof INSIGHT_RELEASE!=="undefined"&&INSIGHT_RELEASE==="5.0"&&
-    typeof GROUNDING_RELEASE!=="undefined"&&GROUNDING_RELEASE==="5.0"&&
-    typeof PRIVACY_RELEASE!=="undefined"&&PRIVACY_RELEASE==="5.0";
-  if(!styleReady||!modulesReady||typeof visitSetEditing!=="function"||typeof insightInitialize!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 5 files, then refresh.");return;}
+  const styleReady=typeof getComputedStyle!=="function"||getComputedStyle(document.documentElement).getPropertyValue("--healthlens-release").trim()==="6.0";
+  const modulesReady=typeof TIMELINE_RELEASE!=="undefined"&&TIMELINE_RELEASE==="6.0"&&
+    typeof DASHBOARD_RELEASE!=="undefined"&&DASHBOARD_RELEASE==="6.0"&&
+    typeof VISIT_RELEASE!=="undefined"&&VISIT_RELEASE==="6.0"&&
+    typeof INSIGHT_RELEASE!=="undefined"&&INSIGHT_RELEASE==="6.0"&&
+    typeof GROUNDING_RELEASE!=="undefined"&&GROUNDING_RELEASE==="6.0"&&
+    typeof PRIVACY_RELEASE!=="undefined"&&PRIVACY_RELEASE==="6.0";
+  if(!styleReady||!modulesReady||typeof visitInitialize!=="function"||typeof insightInitialize!=="function"){showError("Some HealthLens files are from different releases. Upload all Sprint 6 files, then refresh.");return;}
   let expectedSession=cameBackFromAuth;
   try { expectedSession=expectedSession||sessionStorage.getItem(SESSION_MARKER)==="1"; } catch (_) {}
   document.getElementById("auth-title").textContent=expectedSession?"Connecting your health record":"Opening HealthLens";
@@ -134,10 +134,6 @@ document.getElementById("copy-share-link").addEventListener("click", async funct
   catch(_){const box=document.getElementById("share-link");box.focus();box.select?.();status.textContent="Select and copy the link above.";}
 });
 
-document.getElementById("ai-synthetic").addEventListener("change", function () {insightConsentChanged(this.checked);});
-document.getElementById("ai-focus").addEventListener("change", function () { resetAIOutput(); updateAIButton(); });
-document.getElementById("generate-ai-plan").addEventListener("click", generateAIVisitPlan);
-document.getElementById("copy-ai-plan").addEventListener("click", copyAIPlan);
 startHealthLens();
 
 // The sandbox does not implement Patient/$summary. These reads are the
@@ -204,16 +200,13 @@ function showSummary(data) {
   var patient = data.patient;
   document.getElementById("identity").textContent = [
     formatName(patient),
-    patient.gender || "gender not recorded",
-    patient.birthDate || "birth date not recorded",
     formatAge(patient.birthDate)
   ].join(" · ");
   fillList("problems", data.problems, conditionLabel, data.retrieval.problems.status);
   fillList("allergies", data.allergies, function (item) { return codeText(item.code); }, data.retrieval.allergies.status);
   fillList("medications", data.medications, medicationLabel, data.retrieval.medications.status);
   fillList("immunizations", data.immunizations, immunizationLabel, data.retrieval.immunizations.status);
-  renderObservationGroups(data.results, data.retrieval.results.status);
-  renderRecordReview(data);
+  visitQuestions=analyzeRecord(data).questions;
   renderDashboard(data);
   visitLoad(data);
   insightLoadRecord(data);
@@ -488,83 +481,6 @@ function resultLine(item) {
 // Group by a standard LOINC code where available, otherwise another
 // coded identifier, falling back to display text for uncoded tests.
 // Grouping never removes records or modifies the raw FHIR resources.
-function renderObservationGroups(observations, status) {
-  const container = document.getElementById("results");
-  const heading = document.getElementById("results-heading");
-  container.textContent = "";
-  if (status === "unavailable") {
-    heading.textContent = "Results (unavailable)";
-    const unavailable = document.createElement("li");
-    unavailable.className = "unavailable";
-    unavailable.textContent = "Unavailable — retrieval failed";
-    container.appendChild(unavailable);
-    return;
-  }
-  heading.textContent = "Results (" + observations.length + ")";
-
-  if (!observations.length) {
-    const empty = document.createElement("li");
-    empty.textContent = "No observations returned";
-    container.appendChild(empty);
-    return;
-  }
-
-  const groups = new Map();
-
-  observations.forEach((item, index) => {
-    const name = codeText(item.code) || "Unnamed observation";
-    const codes = Array.isArray(item.code?.coding) ? item.code.coding : [];
-    const coding = codes.find(c =>
-      c.system === "http://loinc.org" && c.code
-    ) || codes.find(c => c.code);
-
-    const key = coding
-      ? "code:" + (coding.system || "") + ":" + coding.code
-      : item.code && codeText(item.code)
-        ? "text:" + name
-        : "uncoded:" + index;
-
-    if (!groups.has(key)) {
-      groups.set(key, { name: name, records: [] });
-    }
-
-    groups.get(key).records.push(item);
-  });
-
-  const sortedGroups = [...groups.values()]
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  sortedGroups.forEach(group => {
-    group.records.sort((a, b) => {
-      const aTime = observationTime(a);
-      const bTime = observationTime(b);
-      return aTime === bTime ? 0 : bTime > aTime ? 1 : -1;
-    });
-
-    const listItem = document.createElement("li");
-    const details = document.createElement("details");
-    const label = document.createElement("summary");
-    label.textContent = group.name + " (" + group.records.length +
-      (group.records.length === 1 ? " result)" : " results)");
-
-    const history = document.createElement("ul");
-    group.records.forEach(item => {
-      const row = document.createElement("li");
-      row.textContent = resultLine(item);
-      history.appendChild(row);
-    });
-
-    details.appendChild(label);
-    details.appendChild(history);
-    listItem.appendChild(details);
-    container.appendChild(listItem);
-  });
-}
-
-// ================= HEALTHLENS RECORD REVIEW ENGINE =================
-// These deterministic checks examine record structure and provenance.
-// No disease diagnoses, clinical thresholds or treatment rules are used.
-
 function codedKey(concept) {
   const coding = (concept?.coding || []).find(c => c.code && c.system);
   if (coding) return "coded:" + coding.system + "|" + coding.code;
@@ -745,66 +661,13 @@ function analyzeRecord(data) {
   return { findings, questions: [...new Set(questions)] };
 }
 
-function renderRecordReview(data) {
-  const availability = document.getElementById("source-status");
-  availability.textContent = "";
-  RECORD_SECTIONS.forEach(section => {
-    const status = data.retrieval[section.key].status;
-    const li = document.createElement("li");
-    const label = document.createElement("span");
-    label.className = "source-label";
-    label.textContent = section.label;
-    const value = document.createElement("span");
-    value.className = "source-value source-" + status;
-    value.textContent = status === "unavailable" ? "Unavailable" :
-      status === "empty" ? "0 records returned" :
-      data[section.key].length + " records";
-    li.appendChild(label);
-    li.appendChild(value);
-    availability.appendChild(li);
-  });
-
-  const review = analyzeRecord(data);
-  const findings = document.getElementById("review-findings");
-  findings.textContent = "";
-  document.getElementById("findings-heading").textContent =
-    "Record review points (" + review.findings.length + ")";
-  if (!review.findings.length) {
-    const li = document.createElement("li");
-    li.textContent = "No review points were identified by these checks. Other record issues may still exist.";
-    findings.appendChild(li);
-  }
-  review.findings.forEach(finding => {
-    const li = document.createElement("li");
-    li.className = "finding";
-    const kind = document.createElement("span");
-    kind.className = "finding-kind";
-    kind.textContent = finding.kind;
-    const title = document.createElement("strong");
-    title.textContent = finding.title;
-    const description = document.createElement("p");
-    description.textContent = finding.description;
-    const details = document.createElement("details");
-    const disclosure = document.createElement("summary");
-    disclosure.append(kind, title);
-    details.append(disclosure, description);
-    li.appendChild(details);
-    findings.appendChild(li);
-  });
-  visitQuestions = review.questions;
-  // Sprint 3 builds the grounded AI shortlist after timeline data is loaded.
-}
-
-// ================= OPTIONAL, LOCAL WEBLLM VISIT COACH =================
-// The model sees a bounded, clinical-field allowlist, never full FHIR resources.
-// Grounded directives are validated before rendering facts and questions.
-
 function selectPromptCandidates(candidates, focus) {
   // Balanced small shortlist, tuned to requested focus, no medical ranking.
-  const sorted=[...candidates].sort((a,b)=>Number(b.topic===focus)-Number(a.topic===focus));
+  const match=c=>c.topic===focus||c.category===focus;
+  const sorted=[...candidates].sort((a,b)=>Number(match(b))-Number(match(a)));
   const shortlist=[], seen=new Set();
   const offer=c=>{if(c&&!shortlist.includes(c)&&shortlist.length<10)shortlist.push(c);};
-  if(focus!=="general")sorted.filter(c=>c.topic===focus).slice(0,4).forEach(offer);
+  if(focus!=="general")sorted.filter(match).slice(0,4).forEach(offer);
   const defaults=new Set(visitDefaultIds(candidates));
   sorted.filter(c=>defaults.has(c.id)).forEach(offer);
   for(const c of shortlist)seen.add(c.topic==="results"?"results:"+c.category:c.topic+":"+c.source);
@@ -820,30 +683,14 @@ function selectPromptCandidates(candidates, focus) {
   return shortlist;
 }
 
-function updateAIButton() {
-  const verified = document.getElementById("ai-synthetic").checked;
-  document.getElementById("generate-ai-plan").disabled =
-    aiBusy || !verified || !groundRecordCatalog(visitState.data,aiCandidates).length;
-  document.getElementById("ai-focus").disabled=aiBusy;
-  updateConsentDisplay();
-  insightSyncControls();
+function updateAIButton(){
+  if(typeof visitSyncControls==="function")visitSyncControls();
+  updateConsentDisplay();insightSyncControls();
 }
-
-function resetAIOutput() {
-  displayedAIPlan = null;
-  document.getElementById("ai-output").hidden = true;
-  for(const id of ["ai-plan-title","ai-plan-opening","ai-plan-questions","ai-fallback-note","ai-copy-status"])document.getElementById(id).textContent="";
-  document.getElementById("visit-apply-ai").hidden=true;
-  const status = document.getElementById("ai-status");
-  if (!groundRecordCatalog(visitState.data,aiCandidates).length) {
-    status.textContent = "No record-specific visit questions are available yet.";
-  } else if (!navigator.gpu) {
-    status.textContent = "WebGPU is not available in this browser. The rule-based visit plan remains available.";
-  } else {
-    status.textContent = "Ready. The first local model download may take several minutes.";
-  }
+function resetAIOutput(){
+  displayedAIPlan=null;
+  if(visitState.data)visitRenderDefaults();
 }
-
 // Fixed error categories keep the diagnosis useful without exposing raw FHIR,
 // model output, library exceptions, or network URLs in the patient interface.
 function aiFailure(code) {
@@ -905,12 +752,12 @@ async function aiValidatedCompletion(engine,messages,validate,current,status,max
   try{
   for(let attempt=0;attempt<2;attempt++){
     if(!current())return null;
-    if(attempt)status.textContent="The model returned an unsupported answer. Retrying once…";
+    if(attempt)status.textContent="Preparing your explanation…";
     let response;
     try {
       response=await engine.chat.completions.create({
-        messages:attempt?messages.map((message,index)=>index===0?{...message,content:message.content+" Remember: use only the exact ID:intent or ID+ID:connect format from the prompt, separated by semicolons."}:message):messages,
-        temperature:attempt?0.2:0.1,max_tokens:maxTokens,stream:false
+        messages:attempt?messages.map((message,index)=>index===0?{...message,content:message.content+" Reply only with the requested comma-separated option numbers. No other text."}:message):messages,
+        temperature:0,max_tokens:maxTokens,stream:false
       });
     } catch (_) {
       // Reinitialize a possibly broken engine on the next explicit retry.
@@ -934,112 +781,6 @@ function interruptRevokedAI(){
     if(aiBusy&&aiJobIsCurrent===job&&!job()&&typeof engine.interruptGenerate==="function")await engine.interruptGenerate();
   }).catch(()=>{});
 }
-function buildAIMessages(catalog,focus,data=visitState.data) {
-  return groundMessages("visit",catalog,data,focus);
-}
-function validateAIPlan(raw,catalog) {
-  const topics=groundReadDirectives(raw,catalog);
-  return {mode:"ai",opening:VISIT_DEFAULT_OPENING,openingFallback:false,
-    questions:topics.map(t=>({source:t.label,question:t.question,evidence:t.sources.map(x=>x.label+": "+x.text).join(" • "),
-      explanation:t.explanation,sources:t.sources,comparisons:t.sources.flatMap(x=>x.comparisons||[]),
-      groupKey:t.sources.length===1?t.sources[0].groupKey||null:null,kind:"AI discussion topic"}))};
-}
-
-function makeFallbackPlan(candidates) {
-  return {
-    mode: "rule-based",
-    opening: "I would like to review my record and clarify my questions during my visit.",
-    questions: candidates.slice(0, 4),
-    openingFallback: false
-  };
-}
-
-async function generateAIVisitPlan() {
-  if (aiBusy || !document.getElementById("ai-synthetic").checked) return;
-
-  const revision=visitState.revision, consent=insightState.consentRevision;
-  const current=()=>revision===visitState.revision&&consent===insightState.consentRevision&&document.getElementById("ai-synthetic").checked;
-  const focus = document.getElementById("ai-focus").value;
-  const candidates = selectPromptCandidates(aiCandidates, focus);
-  const catalog=groundRecordCatalog(visitState.data,aiCandidates,focus);
-  if(!catalog.length)return;
-  const status = document.getElementById("ai-status");
-  aiBusy = true;aiJobScope="visit";aiProgressStatusId="ai-status";aiJobIsCurrent=current;
-  displayedAIPlan = null;
-  document.getElementById("ai-output").hidden = true;
-  document.getElementById("ai-focus").disabled = true;
-  updateAIButton();
-
-  try {
-    const messages=buildAIMessages(catalog,focus);
-    groundSetPreview("visit",messages);
-    status.textContent = "Preparing the local AI model…";
-    const engine = await getAIEngine();
-    if(!current())return;
-    status.textContent = "Generating your visit plan…";
-    const plan=await aiValidatedCompletion(engine,messages,
-      raw=>validateAIPlan(raw,catalog),current,status,120);
-    if(!current()||!plan)return;
-    renderAIPlan(plan);
-    status.textContent = "Local AI created evidence-linked discussion topics. Review the questions and source facts before adding them.";
-  } catch (error) {
-    // Never pretend rule-based output was produced by an AI model.
-    if(!current())return;
-    console.warn("HealthLens local AI:",aiFailureMessage(error));
-    renderAIPlan(makeFallbackPlan(candidates));
-    status.textContent = aiFailureMessage(error)+" Your rule-based suggestions and agenda are still available.";
-  } finally {
-    aiBusy = false;aiJobScope="";aiProgressStatusId="ai-status";aiJobIsCurrent=()=>false;
-    updateAIButton();
-  }
-}
-
-function renderAIPlan(plan) {
-  displayedAIPlan = plan;
-  document.getElementById("visit-apply-ai").hidden=plan.mode!=="ai";
-  document.getElementById("ai-plan-title").textContent =
-    plan.mode === "ai" ? "Personalized AI visit questions" : "Your rule-based visit plan";
-  document.getElementById("ai-plan-opening").textContent = plan.opening;
-  const list = document.getElementById("ai-plan-questions");
-  list.textContent = "";
-  plan.questions.forEach(item => {
-    const li = document.createElement("li");
-    const question = document.createElement("strong");
-    question.textContent = item.question;
-    const evidence = document.createElement("span");
-    evidence.className = "ai-evidence";
-    evidence.textContent = item.evidence;
-    li.appendChild(question);
-    if(item.explanation)li.appendChild(timelineNode("p",item.explanation,"small muted"));
-    const details=timelineNode("details",null,"visit-why");
-    details.append(timelineNode("summary","Source evidence"),evidence);
-    li.appendChild(details);
-    list.appendChild(li);
-  });
-  const note = document.getElementById("ai-fallback-note");
-  note.hidden = !plan.openingFallback;
-  note.textContent = plan.openingFallback
-    ? "The model organized the questions; the opening uses standard wording."
-    : "";
-  document.getElementById("ai-copy-status").textContent = "";
-  document.getElementById("ai-output").hidden = false;
-}
-
-async function copyAIPlan() {
-  if (!displayedAIPlan) return;
-  const status = document.getElementById("ai-copy-status");
-  const text = [displayedAIPlan.opening, "",
-    ...displayedAIPlan.questions.map((item, i) =>
-      (i + 1) + ". " + item.question)
-  ].join("\n");
-  try {
-    await navigator.clipboard.writeText(text);
-    status.textContent = "Visit plan copied.";
-  } catch (error) {
-    status.textContent = "Could not copy automatically. Select and copy the plan above.";
-  }
-}
-
 function formatName(patient) {
   var names = Array.isArray(patient.name) ? patient.name : [];
   var name = names.filter(function (item) { return item.use === "official"; })[0] || names[0];

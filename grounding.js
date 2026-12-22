@@ -3,7 +3,7 @@
 // discussion intents. All statements of recorded fact are rendered from the
 // original structured fields; the model cannot add an unsupported diagnosis,
 // causal claim, treatment recommendation, urgency label, or numerical value.
-const GROUNDING_RELEASE="5.0";
+const GROUNDING_RELEASE="6.0";
 const GROUND_MAX_TOPICS=3;
 const GROUND_SECTION_LIMIT={problems:4,medications:3,allergies:1,immunizations:1};
 const GROUND_CONTEXT_TYPES=new Set(["condition","medication","measurement","allergy","immunization"]);
@@ -89,7 +89,11 @@ function groundRecordCatalog(data,candidates,focus="general"){
     const flag=comparisons.some(x=>x.latest.flags.length);
     const reference=comparisons.some(x=>x.latest.reference);
     const intents=["review",...(change?["change"]:[]),...(flag?["flag"]:[]),...(reference?["reference"]:[])];
-    groundAdd(catalog,{label,type:"measurement",intents,clinical:{comparisons},text:c.comparisons.map(insightComparisonText).join(" ")+(reference?" "+groundReferenceText(comparisons):""),
+    const group=timelineState.groups.find(g=>g.key===c.groupKey);
+    const history=group?dashboardHistory(group):[];
+    const pattern=history.map(l=>insightSeriesNarrative(l.rows,l.side?l.side==="systolic"?"Systolic blood pressure":"Diastolic blood pressure":label)).join(" ");
+    const historyFacts=history.map(l=>({component:l.side||undefined,readings:groundSample(l.rows).map(row=>groundReading(row,data)).filter(Boolean),charted_count:l.rows.length}));
+    groundAdd(catalog,{label,type:"measurement",intents,clinical:{comparisons,...(pattern?{pattern,history:historyFacts}:{})},text:c.comparisons.map(insightComparisonText).join(" ")+(reference?" "+groundReferenceText(comparisons):""),
       comparisons:c.comparisons,groupKey:c.groupKey});
   }
   const seen=new Set();
@@ -99,7 +103,7 @@ function groundRecordCatalog(data,candidates,focus="general"){
     seen.add(k);return true;
   }
   if(available("problems")){
-    const conditions=data.problems.filter(x=>groundStatus(x.verificationStatus,data)!=="entered-in-error").slice().sort((a,b)=>Number(groundStatus(b.clinicalStatus,data)==="active")-Number(groundStatus(a.clinicalStatus,data)==="active"));
+    const conditions=data.problems.filter(x=>!["entered-in-error","refuted"].includes(groundStatus(x.verificationStatus,data))).slice().sort((a,b)=>Number(groundStatus(b.clinicalStatus,data)==="active")-Number(groundStatus(a.clinicalStatus,data)==="active"));
     let n=0;
     for(const item of conditions){
       if(n>=GROUND_SECTION_LIMIT.problems)break;
@@ -167,7 +171,7 @@ function groundTimelineCatalog(data,state){
     const latestReading=tied?null:groundReading(latest,data);
     const sample=groundSample(rows).map(row=>groundReading(row,data)).filter(Boolean);
     const shared=timelineSharedBand(rows);
-    const clinical={readings:sample,charted_count:rows.length,shown_count:sample.length,
+    const clinical={readings:sample,charted_count:rows.length,shown_count:sample.length,pattern:insightSeriesNarrative(rows,group.isBloodPressure?line.label:label),
       endpoints:pair?groundComparison({latest:pair.last,previous:pair.first,delta:pair.delta},data):null,
       ...(latestReading?{latest:latestReading}:{}),...(shared?{shared_reference:{low:groundNumber(shared.low),high:groundNumber(shared.high),unit:groundLabel(shared.unit,data,48)}}:{})};
     const intents=["review",...(pair?["change"]:[]),...(latestReading?.flags.length?["flag"]:[]),...(shared?["reference"]:[])];
@@ -180,80 +184,101 @@ function groundTimelineCatalog(data,state){
   }
   return catalog;
 }
-function groundMessages(scope,catalog,data,focus="general"){
-  const facts=catalog.map(item=>({id:item.id,type:item.type,label:item.label,allowed:item.intents,...item.clinical}));
-  const statuses=scope==="timeline"?undefined:Object.fromEntries(RECORD_SECTIONS.map(s=>[s.key,data.retrieval?.[s.key]?.status||"unavailable"]));
-  const task=scope==="timeline"?"Explain the selected measurement history, using dates and values.":scope==="visit"?
-    "Choose personalized questions for the patient's chosen visit focus.": "Summarize the recorded health history and choose discussion topics across different clinical entries.";
-  const one=catalog.find(x=>x.intents.includes("change"))||catalog[0];
-  const example=one?one.id+":"+(one.intents.includes("change")?"change":"review"):"e1:review";
-  return [
-    {role:"system",content:task+" The record is fictional. Use only the supplied evidence; dates are historical, flags are from the source, not clinical urgency. Do not diagnose, prescribe, predict risk or assert causation. Return 1 to 3 short directives separated by semicolons: ID:intent or ID+ID:connect. Example: "+example+". Each single-ID intent must be in its allowed list. Use connect only to suggest discussing two distinct clinical entries together, not assert a relationship. No prose. Use the actual clinical facts to choose useful questions, not simply the listed order."},
-    {role:"user",content:JSON.stringify({page:scope,focus,coverage:statuses,evidence:facts})}
-  ];
+
+// The model chooses short, numbered evidence-backed interpretations rather than
+// emitting fragile syntax or unrestricted clinical conclusions. Every displayed
+// sentence is composed from validated source facts, not arbitrary model prose.
+function groundMeasurementReason(item){
+  if(item.clinical?.pattern)return item.clinical.pattern;
+  if(item.comparisons?.length)return item.label+": "+item.comparisons.map(insightCompactComparison).join(" ");
+  if(item.clinical?.latest)return "Only the recorded reading in this selection can be described.";
+  return "This measurement appears in your connected record.";
 }
-function groundReadDirectives(raw,catalog,max=GROUND_MAX_TOPICS){
-  if(typeof raw!=="string"||raw.length>500)throw Error("Invalid grounded output");
-  const byId=new Map(catalog.map(item=>[item.id,item]));
-  const lines=raw.trim().split(/\s*[;\n]\s*/).filter(Boolean);
-  if(!lines.length||lines.length>max)throw Error("Invalid directive count");
-  const seen=new Set(),topics=[];
-  for(const line of lines){
-    const m=line.match(/^(e[1-9]\d*)\s*(?:\+\s*(e[1-9]\d*))?\s*:\s*(review|change|flag|reference|accuracy|medication|connect)$/i);
-    if(!m)throw Error("Invalid directive syntax");
-    const a=byId.get(m[1].toLowerCase()),b=m[2]?byId.get(m[2].toLowerCase()):null,intent=m[3].toLowerCase();
-    if(!a||(m[2]&&!b)||a===b)throw Error("Unsupported source ID");
-    if(intent==="connect"){
-      if(!b||!GROUND_CONTEXT_TYPES.has(a.type)||!GROUND_CONTEXT_TYPES.has(b.type))throw Error("Unsupported source pairing");
-    }else if(b||!a.intents.includes(intent))throw Error("Unsupported intent for source");
-    const key=[a.id,...(b?[b.id]:[])].sort().join("+")+":"+intent;
-    if(seen.has(key))throw Error("Repeated directive");seen.add(key);
-    topics.push(groundTopic(intent,a,b));
+function groundGeneralReason(item){
+  const c=item.clinical||{};
+  switch(item.type){
+    case "condition":return "Your record lists "+item.label+(c.status&&c.status!=="not returned"?" as "+c.status:"")+". The entry may not reflect your current symptoms.";
+    case "medication":return "Your record includes a prescription request for "+item.label+". It may not reflect what you use now.";
+    case "allergy":return "An allergy or intolerance entry is recorded for "+item.label+".";
+    case "immunization":return "Your record includes a vaccination entry for "+item.label+".";
+    case "record_review":return visitPlainReason({source:item.label,evidence:item.text});
+    default:return groundMeasurementReason(item);
   }
-  return topics;
 }
-function groundTopic(intent,a,b){
-  const sources=b?[a,b]:[a],label=b?a.label+" + "+b.label:a.label;
-  // These are compositional templates, not unvalidated model-authored clinical
-  // prose. The model chooses intents and novel pairings using actual data.
-  let question,explanation;
-  switch(intent){
-    case "connect":
-      explanation="Two entries in your record may be useful to review together. Their presence does not establish a relationship.";
-      question="Could we review "+a.label+" alongside "+b.label+" and discuss whether they are related, if at all?";break;
-    case "change":{
-      const comp=a.clinical.comparisons?.find(x=>x.earlier)||a.clinical.endpoints;
-      const first=comp?.earlier,last=comp?.latest;
-      explanation="The dated readings allow a recorded comparison, but do not establish the meaning of the change.";
-      question=first&&last?"Can we discuss the change in "+a.label+(comp.component?" ("+comp.component+")":"")+" from "+insightNumber(first.value)+" "+first.unit+" on "+first.date+" to "+insightNumber(last.value)+" "+last.unit+" on "+last.date+"?":
-        "Can we review how my "+a.label+" readings changed over the recorded dates?";break;}
-    case "flag":
-      explanation="A flag was supplied by the source record, not assigned by HealthLens.";
-      question="What does the recorded flag for "+a.label+" mean in the context of my history?";break;
-    case "reference":
-      explanation="The source returned reference information for this measurement. It is not an individualized target.";
-      question="How should I understand the recorded reference interval for "+a.label+" in my circumstances?";break;
-    case "medication":
-      explanation="The connected record contains a prescription request, which may differ from actual medication use.";
-      question="Can we confirm the recorded directions for "+a.label+" and review whether this request reflects what I actually take?";break;
-    case "accuracy":
-      explanation="This is an entry or record completeness issue to clarify, not a confirmed error.";
-      question="Could we check whether the record information about "+a.label+" is complete and up to date?";break;
-    default:
-      explanation="This is information returned by the connected record.";
-      question="Can we review the recorded information about "+a.label+" and discuss what it means for my visit?";break;
+function groundQuestion(item,intent){
+  const label=item.label;
+  if(item.type==="measurement"){
+    if(intent==="flag")return "Can we discuss the recorded flag on my "+label+" result?";
+    if(intent==="change")return "Can we review how my "+label.toLowerCase()+" readings have changed?";
+    if(intent==="reference")return "How should I understand the recorded reference interval for "+label+"?";
+    return "Can we review my latest recorded "+label+" result?";
   }
-  return {intent,label,sources,explanation,question};
+  if(item.type==="medication")return "Can we confirm whether "+label+" and its directions are still up to date?";
+  if(item.type==="condition")return "Can we review whether "+label+" is still relevant to my care?";
+  if(item.type==="record_review")return visitPlainQuestion({source:label,question:"Can we clarify "+label.toLowerCase()+" in my record?"});
+  return "Can we check whether the information about "+label+" is up to date?";
 }
-function groundSetPreview(scope,messages){
-  const box=document.getElementById("ai-prompt-preview"),note=document.getElementById("ai-prompt-scope"),detail=document.getElementById("ai-prompt-details");
-  // Keep only the most recent context in memory/DOM; no storage or network.
-  box.textContent=JSON.stringify(JSON.parse(messages[1].content),null,2);
-  note.textContent="Last prepared local context: "+({overview:"Overview",timeline:"Health Timeline",visit:"Visit Preparation"}[scope])+". If model initialization failed, this context was not processed.";
-  detail.hidden=false;
+function groundOptions(scope,catalog){
+  const options=[];
+  const add=(item,intent,reason,second=null)=>{
+    options.push({number:options.length+1,ids:[item.id,...(second?[second.id]:[])],intent,label:second?item.label+" and "+second.label:item.label,
+      reason,question:second?"Could we discuss whether "+item.label+" and "+second.label+" are related, if at all?":groundQuestion(item,intent)});
+  };
+  // First offer one core narrative per source. The model can pick a different
+  // emphasis using the same actual evidence, not just put IDs into order.
+  for(const item of catalog){
+    const reason=groundGeneralReason(item);
+    const intent=item.intents.includes("flag")?"flag":item.intents.includes("change")?"change":item.intents.includes("medication")?"medication":item.intents.includes("accuracy")?"accuracy":"review";
+    add(item,intent,reason);
+  }
+  if(scope!=="visit"){
+    for(const item of catalog){
+      const comparisons=item.clinical.comparisons||[item.clinical.endpoints].filter(Boolean);
+      const c=comparisons.find(c=>c?.earlier&&c.latest&&Number.isFinite(c.difference));
+      if(c){
+        const early=c.earlier,late=c.latest;
+        const unit=late.unit,side=c.component?" ("+c.component+")":"";
+        const direction=c.difference===0?"matched":c.difference>0?"was higher than":"was lower than";
+        add(item,"endpoint",item.label+side+": the latest recorded value, "+insightNumber(late.value)+" "+unit+", "+direction+" the earlier value of "+insightNumber(early.value)+" "+unit+". This describes the recorded comparison only.");
+      }
+      // A distinct emphasis is available when the source itself recorded flags.
+      const flagged=comparisons.find(c=>c?.latest?.flags?.length)?.latest||item.clinical.latest;
+      if(flagged?.flags?.length)add(item,"source_flag","The source flagged "+item.label+" as "+flagged.flags.join(" / ").toLowerCase()+". This is a flag in the recorded result, not an assessment made by HealthLens.");
+    }
+  }else{
+    // A paired discussion can add value; never infer a relationship or
+    // prescribe care from the existence of two entries in a historical record.
+    const measurements=catalog.filter(x=>x.type==="measurement").slice(0,3);
+    const conditions=catalog.filter(x=>x.type==="condition"||x.type==="medication").slice(0,3);
+    for(const a of measurements)for(const b of conditions){
+      if(options.length>=20)break;
+      add(a,"connect",groundGeneralReason(a)+" "+groundGeneralReason(b),b);
+    }
+  }
+  return options.slice(0,24);
 }
-function groundClearPreview(){
-  document.getElementById("ai-prompt-preview").textContent="";
-  document.getElementById("ai-prompt-scope").textContent="No local AI request in this consent session.";
-  const detail=document.getElementById("ai-prompt-details");detail.hidden=true;detail.open=false;
+function groundChoiceMessages(scope,catalog,options,data,focus="general"){
+  const facts=catalog.map(item=>({id:item.id,label:item.label,type:item.type,...item.clinical}));
+  const task=scope==="visit"?"Choose useful questions for this visit type. Prioritize related record facts when present.":scope==="timeline"?
+    "Choose the most useful emphasis: overall pattern, endpoint comparison, or source flag. If there are two blood pressure components, choose one option per component.":"Choose the most useful summaries of these recent results and recorded changes.";
+  return [{role:"system",content:task+" Use only the fictional record evidence. This is not clinical triage. Return only 1 to 3 distinct option numbers separated by commas, for example: 1,2. Do not write any prose."},
+    {role:"user",content:JSON.stringify({focus,evidence:facts,options:options.map(x=>({number:x.number,evidence:x.ids,intent:x.intent}))})}];
+}
+function groundReadChoices(raw,options,max=3){
+  if(typeof raw!=="string"||raw.length>100)throw Error("Invalid choice output");
+  // Accept a short list or a fenced/JSON array, never parse arbitrary prose.
+  let normalized=raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,"$1").trim();
+  if(/^\[.*\]$/s.test(normalized))normalized=normalized.slice(1,-1).trim();
+  if(!/^\d{1,2}(?:\s*,\s*\d{1,2}){0,2}$/.test(normalized))throw Error("Unsupported choice format");
+  const ids=normalized.split(",").map(Number);
+  if(!ids.length||ids.length>max||new Set(ids).size!==ids.length)throw Error("Unsupported choice count");
+  const chosen=ids.map(id=>options.find(x=>x.number===id));
+  if(chosen.some(x=>!x))throw Error("Unsupported evidence choice");
+  const seen=new Set(),distinct=[];
+  for(const option of chosen){
+    if(option.ids.some(id=>seen.has(id)))continue;
+    option.ids.forEach(id=>seen.add(id));distinct.push(option);
+  }
+  if(!distinct.length)throw Error("No distinct evidence");
+  return distinct;
 }

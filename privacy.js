@@ -1,6 +1,6 @@
 // Sprint 5: display authorization metadata and local data controls.
 // No token, identifier, complete issuer URL, or FHIR resource enters this panel.
-const PRIVACY_RELEASE="5.0";
+const PRIVACY_RELEASE="6.0";
 const PRIVACY_REQUESTED="launch/patient openid fhirUser patient/Patient.read patient/AllergyIntolerance.read patient/Condition.read patient/MedicationRequest.read patient/Immunization.read patient/Observation.read";
 const PRIVACY_SIGNED_OUT="healthlens-signed-out";
 const privacyState={origin:"",requested:null,granted:null,retrievedAt:null,smartKey:null,
@@ -47,52 +47,22 @@ function privacyReadStatus(data,section){
 }
 function privacyRender(data){
   if(!data)return;
-  pv("privacy-source-origin").textContent=privacyState.origin||"Server origin not exposed by client.";
-  pv("privacy-requested-scopes").textContent=privacyState.requested?privacyFormatScopes(privacyState.requested):
-    "Client did not expose requested scopes. Configured launch requests: "+privacyFormatScopes(privacyScopeSummary(PRIVACY_REQUESTED));
-  pv("privacy-granted-scopes").textContent=privacyState.granted?privacyFormatScopes(privacyState.granted):
-    "Not returned in the token response. The actual granted scope is unknown.";
-  pv("privacy-last-retrieved").textContent=privacyState.retrievedAt?
-    new Intl.DateTimeFormat("en-CA",{dateStyle:"medium",timeStyle:"short"}).format(new Date(privacyState.retrievedAt)):"Not available";
-  const list=pv("privacy-resource-list");list.replaceChildren();
-  const resources=[{resource:"Patient",label:"Patient profile",status:"Retrieved",count:"1",className:"source-retrieved"},
-    ...RECORD_SECTIONS.map(s=>({resource:s.resource,label:s.label,...privacyReadStatus(data,s)}))];
-  for(const row of resources){
-    const tr=timelineNode("tr");
-    const th=timelineNode("th",row.label);th.setAttribute("scope","row");
-    th.append(timelineNode("small",row.resource,"privacy-resource-name"));
-    tr.append(th,timelineNode("td",row.status,row.className),timelineNode("td",row.count,"privacy-count"));
-    list.append(tr);
-  }
-  const totals=RECORD_SECTIONS.map(s=>({label:s.label,...privacyReadStatus(data,s)}));
-  const total=1+RECORD_SECTIONS.reduce((n,s)=>n+(Array.isArray(data[s.key])?data[s.key].length:0),0);
-  pv("privacy-record-total").textContent=total+" resources returned (including the patient profile)";
-  pv("privacy-partial").hidden=!hasUnavailableSections(data);
-  pv("share-review-count").textContent="Includes the full returned patient profile and "+(total-1)+" clinical resources:";
-  const shareList=pv("share-resource-preview");shareList.replaceChildren();
-  for(const row of totals)shareList.append(timelineNode("li",row.label+": "+(row.count==="—"?"Unavailable":row.count)));
-  pv("privacy-reset-feedback").textContent="";
+  pv("privacy-source-origin").textContent=privacyState.origin==="https://launch.smarthealthit.org"?"SMART Health IT · fictional demo record":privacyState.origin?"Demo record · "+privacyState.origin:"Connected demo record";
+  pv("privacy-last-retrieved").textContent=privacyState.retrievedAt?"Last retrieved "+new Intl.DateTimeFormat("en-CA",{dateStyle:"medium",timeStyle:"short"}).format(new Date(privacyState.retrievedAt)):"";
+  const missing=RECORD_SECTIONS.filter(s=>data.retrieval?.[s.key]?.status==="unavailable").map(s=>s.label.toLowerCase());
+  pv("privacy-partial").hidden=!missing.length;
+  pv("privacy-partial").textContent=missing.length?"Couldn't retrieve: "+missing.join(", ")+".":"";
   privacyRenderSharing();
 }
 function privacyRenderSharing(){
-  const count=privacyState.shareCount;
-  const status=shareBusy?"Health link creation in progress.":activeShareLink?"A link was created and is visible in Visit Preparation.":
-    privacyState.shareFailed?"A creation attempt failed. The remote state could not be confirmed.":
-    privacyState.forgotten?"The local link was removed. Previously issued links may still work.":
-    privacyState.shareAttempted?"A creation attempt was made in this session.":"No health link creation requested in this session.";
-  pv("privacy-share-status").textContent=status;
-  pv("privacy-share-count").textContent=count?count+" link"+(count===1?"":"s")+" successfully created in this workspace session.":"No successful link creation recorded in this workspace session.";
-  pv("privacy-last-shared").textContent=privacyState.lastSharedAt?
-    "Last successful creation: "+new Intl.DateTimeFormat("en-CA",{dateStyle:"medium",timeStyle:"short"}).format(new Date(privacyState.lastSharedAt)):"";
+  pv("privacy-share-status").textContent=shareBusy?"Creating your health link…":activeShareLink?"A health link is ready in Visit Preparation.":
+    privacyState.shareFailed?"Link creation could not be confirmed.":privacyState.forgotten?"Link removed from HealthLens. Shared copies may still work.":
+    privacyState.shareCount?"A link was created in this session.":"No links created in this session.";
   pv("privacy-forget-link").disabled=!activeShareLink||shareBusy;
-  pv("share-forget-link").disabled=!activeShareLink||shareBusy;
-  pv("privacy-reset-open").disabled=shareBusy||!summary;
-  if(shareBusy)pv("privacy-reset-confirm").hidden=true;
+  pv("privacy-forget-link").hidden=!activeShareLink;
 }
 function privacyNewRecord(){
-  privacyState.shareCount=0;privacyState.shareAttempted=false;privacyState.lastSharedAt=null;
-  privacyState.forgotten=false;privacyState.shareFailed=false;
-  pv("privacy-reset-confirm").hidden=true;
+  privacyState.shareCount=0;privacyState.shareAttempted=false;privacyState.lastSharedAt=null;privacyState.forgotten=false;privacyState.shareFailed=false;
 }
 function privacyShareStarted(){
   privacyState.shareAttempted=true;privacyState.shareFailed=false;privacyRenderSharing();
@@ -108,17 +78,6 @@ function privacyForgetLink(){
   privacyState.forgotten=true;
   pv("share-status").textContent="Local link removed. Previously shared copies may still work.";
   privacyRenderSharing();
-}
-function privacyResetWorkspace(){
-  if(!summary||shareBusy)return;
-  // This is a deliberate local reset, not deletion of any FHIR record.
-  insightConsentChanged(false);
-  loadTimeline(summary);visitLoad(summary);insightLoadRecord(summary);
-  if(activeShareLink)privacyForgetLink();
-  pv("privacy-reset-confirm").hidden=true;
-  pv("privacy-reset-feedback").textContent="Workspace reset. AI consent and temporary clinical previews are cleared, selected results and custom questions removed, and standard visit questions restored. Your connected source record is unchanged.";
-  privacyRenderSharing();
-  pv("privacy-reset-open").focus();
 }
 function privacyReadStoredString(raw){
   if(typeof raw!=="string")return null;
@@ -153,12 +112,4 @@ function privacyClearSmartStorage(){
 }
 function privacyInitialize(){
   pv("privacy-forget-link").addEventListener("click",privacyForgetLink);
-  pv("share-forget-link").addEventListener("click",privacyForgetLink);
-  pv("privacy-reset-open").addEventListener("click",()=>{
-    pv("privacy-reset-confirm").hidden=false;pv("privacy-reset-cancel").focus();
-  });
-  pv("privacy-reset-cancel").addEventListener("click",()=>{
-    pv("privacy-reset-confirm").hidden=true;pv("privacy-reset-open").focus();
-  });
-  pv("privacy-reset-accept").addEventListener("click",privacyResetWorkspace);
 }

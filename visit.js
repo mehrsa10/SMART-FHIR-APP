@@ -1,8 +1,8 @@
-const VISIT_RELEASE="5.0";
+const VISIT_RELEASE="6.0";
 // Sprint 3 — evidence-first visit preparation. All state is in this page session.
 // No data requests, medical thresholds, diagnosis, risk scores or treatment advice.
 const VISIT_DEFAULT_OPENING="I would like to review my record and clarify my questions during my visit.";
-const visitState={data:null,candidates:[],aiTopics:[],nextAI:1,entries:[],nextPersonal:1,opening:VISIT_DEFAULT_OPENING,showMore:false,editing:false,revision:0};
+const visitState={data:null,candidates:[],entries:[],revision:0,focus:"general",focusRevision:0,attemptKey:null,mode:"record"};
 const vv=id=>document.getElementById(id);
 const vn=(tag,text,className)=>timelineNode(tag,text,className);
 const VISIT_FLAGS={H:"High",L:"Low",HH:"Critical high",LL:"Critical low",A:"Abnormal",AA:"Critical abnormal"};
@@ -79,247 +79,128 @@ function visitDefaultIds(candidates){
   for(const c of candidates){if(chosen.length>=4)break;if(!chosen.includes(c))chosen.push(c);}
   return candidates.filter(c=>chosen.includes(c)).map(c=>c.id);
 }
-function visitInitialize(){
-  vv("visit-edit-toggle").addEventListener("click",()=>visitSetEditing(!visitState.editing));
-  vv("visit-edit-done").addEventListener("click",()=>{visitSetEditing(false);vv("visit-edit-toggle").focus();});
-  vv("visit-copy-agenda").addEventListener("click",visitCopyAgenda);
 
-  vv("visit-add-personal").addEventListener("click",visitAddPersonal);
-  vv("visit-opening").addEventListener("input",()=>{visitState.opening=vv("visit-opening").value;visitRefreshBrief();});
-  vv("visit-show-more").addEventListener("click",()=>{visitState.showMore=!visitState.showMore;visitRenderSuggestions();});
-  vv("visit-reset").addEventListener("click",()=>{if(!visitState.data)return;visitApplyDefaults(true);});
-  vv("visit-copy-brief").addEventListener("click",visitCopyBrief);
-  vv("visit-print-brief").addEventListener("click",()=>{
-    visitRefreshBrief();
-    if(typeof window.print==="function"){
-      document.body.classList.add("visit-printing");
-      window.print();
-    }
+// A visit specialty is optional context, never inferred from a diagnosis.
+// No patient-local question editing, selection, print or duplicate share plan.
+function visitInitialize(){
+  vv("visit-copy-agenda").addEventListener("click",visitCopyAgenda);
+  vv("generate-ai-plan").addEventListener("click",generateAIVisitPlan);
+  vv("ai-focus").addEventListener("change",()=>{
+    visitState.focus=vv("ai-focus").value;visitState.focusRevision++;visitState.attemptKey=null;
+    interruptRevokedAI();visitRenderDefaults();visitMaybeGenerate();
   });
-  window.addEventListener("afterprint",()=>document.body.classList.remove("visit-printing"));
-  vv("visit-apply-ai").addEventListener("click",visitApplyAI);
 }
 function visitLoad(data){
-  visitState.revision++;
-  document.body?.classList?.remove("visit-printing");
+  visitState.revision++;visitState.focusRevision++;
   visitState.data=data;visitState.candidates=visitBuildCandidates(data,timelineState.groups);
-  visitState.aiTopics=[];visitState.nextAI=1;visitState.nextPersonal=1;visitState.opening=VISIT_DEFAULT_OPENING;visitState.showMore=false;visitState.editing=false;
-  vv("visit-extras").open=false;vv("ai-visit").open=false;
-  vv("visit-opening").value=visitState.opening;vv("visit-personal").value="";vv("visit-copy-feedback").textContent="";
-  vv("visit-agenda-status").textContent="";
-  // Local model sees selected clinical evidence, never personal questions.
-  aiCandidates=visitState.candidates;
-  vv("ai-synthetic").checked=false;
-  vv("ai-focus").value="general";
-  resetAIOutput();updateAIButton();
-  visitApplyDefaults(false);
+  visitState.focus="general";visitState.attemptKey=null;vv("ai-focus").value="general";
+  // Consent is per fictional patient; never carry over on reconnect.
+  vv("privacy-ai-consent").checked=false;
+  aiCandidates=visitState.candidates;displayedAIPlan=null;
+  visitRenderDefaults();updateAIButton();
 }
-function visitApplyDefaults(preservePersonal){
-  const ids=visitDefaultIds(visitState.candidates);
-  const personal=preservePersonal?visitState.entries.filter(e=>e.personal):[];
-  const edits=preservePersonal?new Map(visitState.entries.map(e=>[e.id,e.question])):new Map();
-  visitState.entries=[...ids.map(id=>({id,question:edits.get(id)||visitState.candidates.find(c=>c.id===id).question,personal:false})),...personal];
-  if(preservePersonal)vv("visit-agenda-status").textContent="Suggested topics restored. Personal questions and edits to included topics are kept.";
-  visitRender();
+const VISIT_FOCUS_NAMES={general:"general checkup",cardiovascular:"cardiology", "blood-sugar":"endocrinology",kidney:"kidney specialist",other:"unspecified specialty"};
+function visitFocusCandidates(candidates,focus){
+  const chosen=[],seen=new Set(),offer=c=>{if(c&&!seen.has(c.id)&&chosen.length<4){chosen.push(c);seen.add(c.id);}};
+  if(["cardiovascular","blood-sugar","kidney"].includes(focus))candidates.filter(c=>c.category===focus).slice(0,2).forEach(offer);
+  const defaults=new Set(visitDefaultIds(candidates));
+  candidates.filter(c=>defaults.has(c.id)).forEach(offer);
+  return chosen;
 }
-function visitAdd(id){
-  const c=visitState.candidates.find(x=>x.id===id);
-  if(!c||visitState.entries.some(e=>e.id===id))return;
-  visitState.entries.push({id,question:c.question,personal:false});visitRender();
-  vv("visit-agenda-status").textContent="Topic added to your agenda.";
-}
-function visitAddPersonal(){
-  const value=vv("visit-personal").value.trim();
-  if(!value){vv("visit-agenda-status").textContent="Write a question to add first.";vv("visit-personal").focus();return;}
-  visitState.entries.push({id:"p"+visitState.nextPersonal++,question:value.slice(0,500),personal:true});
-  vv("visit-personal").value="";visitRender();vv("visit-agenda-status").textContent="Your question was added.";
-  vv("visit-personal").focus();
-}
-function visitRemove(id){
-  visitState.entries=visitState.entries.filter(e=>e.id!==id);visitRender();
-  vv("visit-agenda-status").textContent="Topic removed from your agenda.";
-}
-function visitMove(id,direction){
-  const index=visitState.entries.findIndex(e=>e.id===id),next=index+direction;
-  if(index<0||next<0||next>=visitState.entries.length)return;
-  const entries=visitState.entries;[entries[index],entries[next]]=[entries[next],entries[index]];visitRender();
-  vv("visit-agenda-status").textContent="Agenda order updated.";
-  vv("visit-topic-"+id)?.focus();
-}
-function visitOpenHistory(key){
-  const group=timelineState.groups.find(g=>g.key===key);
-  if(!group)return;
-  timelineOpenAll();
-  history.pushState(null,"","#timeline");openCurrentView();
-  timelineOpenMeasurement(group,true);
-}
-function visitButton(label,fn,className="button secondary"){
-  const b=vn("button",label,className);b.type="button";b.addEventListener("click",fn);return b;
-}
-function visitComparisonChart(comp){
-  if(!comp.previous)return null;
-  const figure=vn("figure",null,"visit-mini-chart"),label=comp.latest.bpSide?
-    (comp.latest.bpSide==="systolic"?"Systolic":"Diastolic"):comp.latest.name;
-  const first=comp.previous.value.valueQuantity.value,last=comp.latest.value.valueQuantity.value;
-  const canvas=vn("canvas");canvas.width=360;canvas.height=116;
-  canvas.setAttribute("role","img");
-  canvas.setAttribute("aria-label",label+": "+visitComparisonEvidence(comp));
-  canvas.textContent=visitComparisonEvidence(comp);
-  figure.append(vn("figcaption",label+" · two recorded readings","small muted"),canvas);
-  const ctx=canvas.getContext?.("2d");
-  if(ctx){
-    const pad=Math.max(Math.abs(last-first)*0.18,Math.max(Math.abs(first),Math.abs(last))*0.025,0.000001);
-    const lo=Math.min(first,last)-pad,hi=Math.max(first,last)+pad;
-    if(!Number.isFinite(lo)||!Number.isFinite(hi)||!Number.isFinite(hi-lo)||hi<=lo)return null;
-    const y=v=>12+(hi-v)/(hi-lo)*76;
-    const x1=100,x2=282;
-    ctx.font="11px system-ui";ctx.fillStyle="#52635D";ctx.strokeStyle="#D4DED7";
-    for(const val of [hi,lo]){ctx.beginPath();ctx.moveTo(85,y(val));ctx.lineTo(335,y(val));ctx.stroke();ctx.fillText(timelineDisplayNumber(val),4,y(val)+4);}
-    ctx.strokeStyle=comp.latest.bpSide==="diastolic"?"#805C39":"#2D625A";ctx.lineWidth=2;
-    ctx.beginPath();ctx.moveTo(x1,y(first));ctx.lineTo(x2,y(last));ctx.stroke();
-    ctx.fillStyle=ctx.strokeStyle;
-    for(const [x,v] of [[x1,first],[x2,last]]){ctx.beginPath();ctx.arc(x,y(v),4,0,Math.PI*2);ctx.fill();}
-    ctx.fillStyle="#52635D";ctx.font="10px system-ui";ctx.textAlign="center";
-    ctx.fillText(comp.previous.day,x1,106);ctx.fillText(comp.latest.day,x2,106);
+function visitPlainQuestion(c){
+  if(c.topic==="results"){
+    const name=insightFriendlyName(c.source);
+    const changed=c.comparisons.some(x=>x.previous&&x.delta!==null&&x.delta!==0),flagged=c.comparisons.some(x=>x.flags.length);
+    return flagged?"Can we review the flagged "+name+" result in the context of my health history?":changed?"Can we discuss how my "+name.toLowerCase()+" readings have changed?":"Can we review my most recent "+name.toLowerCase()+" result?";
   }
-  return figure;
+  const replacements={
+    "No allergy records returned":"Can we check that my allergy information is up to date?",
+    "Repeated condition entries":"Can we confirm which conditions are still current in my record?",
+    "Directions not returned for active prescriptions":"Can we confirm the directions for my recorded prescriptions?",
+    "Medication requests":"Can we review whether my medication list is up to date?",
+    "No medication requests returned":"Can we confirm which medications I currently use?",
+    "Condition status not recorded":"Can we confirm which recorded conditions are still active?"
+  };
+  return replacements[c.source]||c.question;
 }
-function visitEvidence(c,withLink=true){
-  const section=vn("div",null,"visit-evidence");
-  section.append(vn("p",c.evidence,"small muted"));
-  if(withLink&&c.comparisons.some(x=>x.previous)){
-    const details=vn("details",null,"visit-chart-details");details.append(vn("summary","Compare recorded readings"));
-    for(const comp of c.comparisons){const chart=visitComparisonChart(comp);if(chart)details.append(chart);}
-    details.append(vn("p","Only the two comparable readings shown. The line does not establish a trend or clinical significance.","small muted"));
-    section.append(details);
+function visitPlainReason(c){
+  if(c.comparisons?.length){
+    return c.comparisons.map(comp=>insightCompactComparison(comp)).join(" ");
   }
-  if(c.groupKey&&withLink)section.append(visitButton("View measurement history →",()=>visitOpenHistory(c.groupKey),"visit-link"));
-  return section;
+  const replacements={
+    "No allergy records returned":"No allergy information was returned. That does not mean you have no allergies.",
+    "Repeated condition entries":"Some conditions appear more than once; they may be separate episodes.",
+    "Directions not returned for active prescriptions":"Some prescription directions were not returned in your record.",
+    "Medication requests":"A prescription request may not reflect what you use today.",
+    "No medication requests returned":"No prescription requests were returned in this record.",
+    "Condition status not recorded":"Some conditions have no recorded status."
+  };
+  return replacements[c.source]||c.evidence;
 }
-function visitSetEditing(editing){
-  visitState.editing=!!editing;visitRender();
+function visitRenderDefaults(){
+  displayedAIPlan=null;
+  visitState.mode="record";
+  visitState.entries=visitFocusCandidates(visitState.candidates,visitState.focus).map(c=>({question:visitPlainQuestion(c),reason:visitPlainReason(c)}));
+  visitRender();vv("ai-status").textContent="";
 }
 function visitRender(){
-  const box=vv("visit-agenda");box.replaceChildren();
-  const editing=visitState.editing;
-  vv("visit-edit-tools").hidden=!editing;
-  vv("visit-edit-toggle").setAttribute("aria-expanded",String(editing));
-  vv("visit-edit-toggle").textContent=editing?"Finish customizing":"Customize questions";
-  for(const [index,entry] of visitState.entries.entries()){
-    const c=visitFindTopic(entry.id);
-    const li=vn("li",null,"visit-agenda-item"),number=vn("span",String(index+1),"visit-question-number");
-    number.setAttribute("aria-hidden","true");
-    const content=vn("div",null,"visit-question-content");
-    if(editing){
-      const tools=vn("div",null,"visit-item-tools");
-      const up=visitButton("↑",()=>visitMove(entry.id,-1),"visit-icon-button");
-      const down=visitButton("↓",()=>visitMove(entry.id,1),"visit-icon-button");
-      up.disabled=index===0;down.disabled=index===visitState.entries.length-1;
-      up.setAttribute("aria-label","Move question "+(index+1)+" up");down.setAttribute("aria-label","Move question "+(index+1)+" down");
-      const remove=visitButton("Remove",()=>visitRemove(entry.id),"visit-icon-button");
-      remove.setAttribute("aria-label","Remove question "+(index+1));
-      tools.append(up,down,remove);content.append(tools);
-      const edit=vn("textarea",null,"visit-question-edit");edit.id="visit-topic-"+entry.id;edit.rows=2;edit.maxLength=500;
-      edit.value=entry.question;edit.setAttribute("aria-label","Edit question "+(index+1));
-      edit.addEventListener("input",()=>{entry.question=edit.value;visitRefreshBrief();});
-      content.append(edit);
-    }else{
-      content.append(vn("p",entry.question.trim()||"Empty question — customize to edit or remove.","visit-question-text"));
-    }
-    if(c){
-      const evidence=vn("details",null,"visit-why");
-      const disclosure=vn("summary","Why this question?");disclosure.setAttribute("aria-label","Why question "+(index+1)+"?");
-      evidence.append(disclosure,visitEvidence(c));
-      content.append(evidence);
-    }else content.append(vn("p","Your own question","small muted"));
-    li.append(number,content);box.append(li);
+  const list=vv("visit-agenda");list.replaceChildren();
+  for(const entry of visitState.entries){
+    const li=vn("li",null,"visit-agenda-item"),body=vn("div",null,"visit-question-body");
+    body.append(vn("p",entry.question,"visit-question-text"),vn("p",entry.reason,"visit-question-reason"));
+    li.append(body);list.append(li);
   }
   vv("visit-agenda-empty").hidden=!!visitState.entries.length;
-  visitRenderSuggestions();visitRefreshBrief();
+  vv("visit-copy-agenda").disabled=!visitState.entries.length;
+  vv("visit-question-mode").textContent=visitState.mode==="ai"?"Local AI · grounded in your record":visitState.mode==="fallback"?"Record-based questions · AI unavailable":"Based on your record";
+  vv("visit-agenda-status").textContent="";
 }
 async function visitCopyAgenda(){
-  const questions=visitState.entries.filter(e=>e.question.trim()).map(e=>e.question.trim());
-  if(!questions.length)return;
-  const text=questions.map((q,i)=>(i+1)+". "+q).join("\n");
-  try{await navigator.clipboard.writeText(text);vv("visit-agenda-status").textContent="Your questions are copied. Bring them to your appointment.";}
-  catch(_){vv("visit-agenda-status").textContent="Could not copy automatically. Select the questions to copy them, or use the visit brief under More visit options.";}
+  if(!visitState.entries.length)return;
+  const text=visitState.entries.map((x,i)=>(i+1)+". "+x.question).join("\n");
+  try{await navigator.clipboard.writeText(text);vv("visit-agenda-status").textContent="Questions copied.";}
+  catch(_){vv("visit-agenda-status").textContent="Copy is unavailable. You can select the questions above.";}
 }
-function visitRenderSuggestions(){
-  const others=visitState.candidates.filter(c=>!visitState.entries.some(e=>e.id===c.id));
-  const box=vv("visit-suggestions");box.replaceChildren();
-  const shown=visitState.showMore?others:others.slice(0,4);
-  for(const c of shown){
-    const item=vn("li",null,"visit-suggestion"),content=vn("div");
-    content.append(vn("span",c.kind+" · "+c.source,"visit-topic-type"),vn("p",c.question,"visit-suggestion-question"),visitEvidence(c,false));
-    const add=visitButton("Add",()=>visitAdd(c.id));add.setAttribute("aria-label","Add "+c.question);
-    item.append(content,add);box.append(item);
+function visitAttemptKey(){return JSON.stringify([visitState.revision,visitState.focusRevision,insightState.consentRevision]);}
+function visitSyncControls(){
+  const b=vv("generate-ai-plan");
+  b.hidden=!insightConsented()||!visitState.data||!visitState.candidates.length||visitState.mode!=="fallback";
+  b.disabled=aiBusy;
+  b.textContent="✦ Retry AI";
+  vv("ai-focus").disabled=false;
+}
+function visitMaybeGenerate(){
+  if(!visitState.data||!insightConsented()||aiBusy||visitState.attemptKey===visitAttemptKey()||document.getElementById("view-visit").hidden)return;
+  // One generation per visit focus + consent epoch, not on every render.
+  if(visitState.candidates.length)generateAIVisitPlan();
+}
+async function generateAIVisitPlan(){
+  if(aiBusy||!insightConsented()||!visitState.data)return;
+  const key=visitAttemptKey(),focus=visitState.focus;
+  const catalog=groundRecordCatalog(visitState.data,visitState.candidates,focus);
+  const options=groundOptions("visit",catalog);
+  if(!options.length){visitState.mode="fallback";visitRender();return;}
+  visitState.attemptKey=key;
+  const current=()=>!sessionEnding&&insightConsented()&&visitAttemptKey()===key;
+  const status=vv("ai-status");
+  aiBusy=true;aiJobScope="visit";aiProgressStatusId="ai-status";aiJobIsCurrent=current;updateAIButton();
+  try{
+    const messages=groundChoiceMessages("visit",catalog,options,visitState.data,VISIT_FOCUS_NAMES[focus]||"general checkup");
+    status.textContent="Preparing AI questions…";
+    const engine=await getAIEngine();if(!current())return;
+    status.textContent="Reviewing your record…";
+    const topics=await aiValidatedCompletion(engine,messages,raw=>groundReadChoices(raw,options,3),current,status,32);
+    if(!current()||!topics)return;
+    visitState.entries=topics.map(t=>({question:t.question,reason:t.reason}));
+    visitState.mode="ai";displayedAIPlan={mode:"ai",questions:visitState.entries};visitRender();status.textContent="";
+  }catch(error){
+    if(!current())return;
+    console.warn("HealthLens local AI:",aiFailureMessage(error));
+    visitRenderDefaults();visitState.mode="fallback";visitRender();status.textContent="AI couldn't prepare questions. Your record-based questions are ready.";
+  }finally{
+    aiBusy=false;aiJobScope="";aiProgressStatusId="ai-status";aiJobIsCurrent=()=>false;updateAIButton();
+    // If focus changed while the previous job was in flight, run the new
+    // context once, but only while the visit page is open and consent remains.
+    if(!current())visitMaybeGenerate();
   }
-  vv("visit-more-empty").hidden=!!others.length;
-  vv("visit-show-more").hidden=others.length<=4;
-  vv("visit-show-more").textContent=visitState.showMore?"Show fewer topics":"Show all "+others.length+" other topics";
-}
-function visitFindTopic(id){return visitState.candidates.find(x=>x.id===id)||visitState.aiTopics.find(x=>x.id===id);}
-function visitApplyAI(){
-  const plan=displayedAIPlan;
-  if(!plan||plan.mode!=="ai")return;
-  // Add explicitly accepted generated topics; never overwrite edited questions
-  // or delete previously selected topics. Avoid duplicating a repeated AI run.
-  const entries=visitState.entries.slice(),chosen=[];
-  for(const proposal of plan.questions){
-    let verified=visitState.aiTopics.find(x=>x.question===proposal.question&&x.evidence===proposal.evidence);
-    if(!verified){
-      verified={...proposal,id:"g"+visitState.nextAI++};visitState.aiTopics.push(verified);
-    }
-    const existing=entries.find(e=>e.id===verified.id||e.question===verified.question);
-    const entry=existing||{id:verified.id,question:verified.question,personal:false};
-    if(!chosen.some(e=>e.id===entry.id))chosen.push(entry);
-  }
-  visitState.entries=[...chosen,...entries.filter(e=>!chosen.some(c=>c.id===e.id))];
-  if(visitState.opening===VISIT_DEFAULT_OPENING){visitState.opening=plan.opening;vv("visit-opening").value=plan.opening;}
-  visitRender();vv("visit-agenda-status").textContent="AI discussion questions added first. Existing questions and edits are kept.";
-  vv("visit-extras").open=false;
-  vv("visit-edit-toggle").focus();
-  vv("agenda-title").scrollIntoView({block:"start"});
-}
-function visitBriefText(){
-  if(!visitState.data)return "";
-  const data=visitState.data,parts=["HEALTHLENS · VISIT BRIEF","Fictional SMART sandbox record","Patient: "+formatName(data.patient),
-    "Prepared: "+new Intl.DateTimeFormat("en-CA",{dateStyle:"medium"}).format(new Date()),""];
-  if(hasUnavailableSections(data))parts.push("Partial retrieval: some record sections were unavailable.","");
-  parts.push("OPENING",visitState.opening.trim()||"No opening statement added.","","QUESTIONS");
-  const entries=visitState.entries.filter(e=>e.question.trim());
-  entries.forEach((e,i)=>{
-    parts.push((i+1)+". "+e.question.trim());
-    const c=visitFindTopic(e.id);
-    if(c){parts.push("   "+(e.question.trim()===c.question?(c.kind==="AI discussion topic"?"AI discussion topic · record basis: ":"Record basis: "):"Original suggested topic (question edited): ")+c.source+" — "+c.evidence);
-      for(const comp of c.comparisons){
-        for(const row of [comp.previous,comp.latest].filter(Boolean)){
-          parts.push("   Source reading: "+timelineSelectionText(row)+(row.sourceId?" · Observation/"+row.sourceId:""));
-        }
-      }
-    }else parts.push("   Patient-entered question");
-  });
-  if(!entries.length)parts.push("No questions selected.");
-  parts.push("","SELECTED MEASUREMENTS");
-  if(!timelineState.selected.size)parts.push("None selected.");
-  for(const row of timelineState.selected.values())parts.push("• "+timelineSelectionText(row));
-  parts.push("","Record-based discussion aid, not medical advice, a diagnosis, a risk assessment or a complete health record.");
-  return parts.join("\n");
-}
-function visitRefreshBrief(){
-  if(!visitState.data)return;
-  const count=visitState.entries.filter(e=>e.question.trim()).length;
-  vv("visit-agenda-count").textContent=count+" "+(count===1?"question":"questions")+(timelineState.selected.size?" · "+timelineState.selected.size+" selected "+(timelineState.selected.size===1?"reading":"readings"):"");
-  vv("question-count").textContent=count+" "+(count===1?"question":"questions")+" in your suggested visit agenda.";
-  const text=visitBriefText();
-  vv("visit-brief-preview").textContent=text;
-  vv("visit-print-document").textContent=text;
-  vv("visit-copy-agenda").disabled=!count;
-  vv("visit-copy-brief").disabled=!count&&!timelineState.selected.size;
-  vv("visit-print-brief").disabled=!count&&!timelineState.selected.size;
-}
-async function visitCopyBrief(){
-  const text=visitBriefText();
-  try{await navigator.clipboard.writeText(text);vv("visit-copy-feedback").textContent="Visit brief copied.";}
-  catch(error){vv("visit-copy-feedback").textContent="Copy unavailable. Open the preview and select the text, or use Print / Save PDF.";}
 }

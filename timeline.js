@@ -1,11 +1,11 @@
-const TIMELINE_RELEASE="5.0";
+const TIMELINE_RELEASE="6.0";
 // HealthLens Sprint 2.1 — health categories, paired BP display, and visit selections.
 // Read-only presentation of the FHIR observations already retrieved by app.js.
 // No network calls, clinical thresholds, diagnostic rules, or model inference.
 const TIMELINE_CHART_STATUSES = new Set(["final","amended","corrected"]);
 const TIMELINE_EXCLUDED_STATUSES = new Set(["cancelled","entered-in-error"]);
 const timelineState = {
-  groups: [], rows: new Map(), selected: new Map(), active: null,
+  groups: [], rows: new Map(), active: null,
   category: "all", search: "", range: "all", from:"", to:"",
   series: "", points: [], plotLines: [], pointIndex: 0, geometry: [], band: null, latestRow:null, latestRows:[],
   retrieval:"empty", patientId:null
@@ -24,7 +24,7 @@ const HEALTH_TOPICS = [
 ];
 const BP_SERIES = [
   {key:"systolic",label:"Systolic",color:"#2D625A",dash:[]},
-  {key:"diastolic",label:"Diastolic",color:"#805C39",dash:[6,4]}
+  {key:"diastolic",label:"Diastolic",color:"#A34F3C",dash:[6,4]}
 ];
 function timelineTopicLabel(key) {
   return HEALTH_TOPICS.find(topic=>topic[0]===key)?.[1] || "Other results";
@@ -39,7 +39,15 @@ function timelineDisplayName(group) {
   if((group?.coding?.system==="http://loinc.org"&&group.coding.code==="4548-4")||/hemoglobin a1c|hba1c/i.test(name))return "HbA1c (hemoglobin A1c)";
   if(/low density lipoprotein cholesterol|\bldl cholesterol\b/.test(lower))return "LDL cholesterol";
   if(/high density lipoprotein cholesterol|\bhdl cholesterol\b/.test(lower))return "HDL cholesterol";
-  if(/estimated glomerular filtration rate|\begfr\b/.test(lower))return "eGFR";
+  if(/estimated glomerular filtration rate|\begfr\b/.test(lower))return "eGFR (kidney filtration)";
+  if(/^pain severity/i.test(name))return "Pain severity (0–10)";
+  if(/tobacco smoking status/i.test(name))return "Smoking status";
+  if(/body mass index/i.test(name))return "Body mass index (BMI)";
+  if(/^erythrocytes/i.test(name))return "Red blood cell count";
+  if(/^leukocytes/i.test(name))return "White blood cell count";
+  if(/^platelets \[#/i.test(name))return "Platelet count";
+  if(/^hemoglobin \[mass/i.test(name))return "Hemoglobin";
+  if(/^hematocrit/i.test(name))return "Hematocrit";
   return name;
 }
 function timelineHealthTopic(group) {
@@ -109,7 +117,7 @@ function timelineBPPreview(group) {
   const mm=JSON.stringify(["http://unitsofmeasure.org","mm[Hg]"]);
   if(sys&&dia&&sys.time===dia.time&&sys.key.split(":")[0]===dia.key.split(":")[0]&&
       timelineEligible(sys)&&timelineEligible(dia)&&timelineUnitKey(a)===mm&&timelineUnitKey(b)===mm){
-    return {value:timelineDisplayNumber(a.value)+" / "+timelineDisplayNumber(b.value)+" mmHg",date:timelineFormatDate(sys.rawDate)};
+    return {value:Math.round(a.value)+" / "+Math.round(b.value)+" mmHg",date:timelineFormatDate(sys.rawDate)};
   }
   return {value:"View both readings",date:""};
 }
@@ -119,7 +127,7 @@ function timelinePreview(group) {
   if(!row)return {value:"View history",date:"No unique latest dated entry"};
   const q=row.value.valueQuantity;
   const value=q&&Number.isFinite(q.value)?
-    [q.comparator,timelineDisplayNumber(q.value),q.unit||q.code].filter(Boolean).join(" "):timelineValue(row);
+    [q.comparator,timelineDisplayNumber(q.value),timelineUnitLabel(q)].filter(Boolean).join(" "):timelineValue(row);
   return {value,date:timelineFormatDate(row.rawDate)+(TIMELINE_CHART_STATUSES.has(row.status)?"":" · "+row.status)};
 }
 
@@ -169,9 +177,17 @@ function timelineUnitKey(q) {
   return q && typeof q.system==="string" && q.system && typeof q.code==="string" && q.code ?
     JSON.stringify([q.system,q.code]) : null;
 }
-function timelineUnitLabel(q) {return q?.system==="http://unitsofmeasure.org"&&q.code==="mm[Hg]"?"mmHg":q?.unit || q?.code || "Unit not recorded";}
+function timelineUnitLabel(q){
+  if(q?.system==="http://unitsofmeasure.org"){
+    const labels={"mm[Hg]":"mmHg","kg/m2":"kg/m²","{score}":"score","mL/min/{1.73_m2}":"mL/min/1.73 m²"};
+    if(Object.hasOwn(labels,q.code))return labels[q.code];
+  }
+  return q?.unit||q?.code||"Unit not recorded";
+}
 function timelineDisplayNumber(n) {
-  return Number(n).toLocaleString("en-CA",{maximumSignificantDigits:6,useGrouping:false});
+  const x=Number(n);
+  if(!Number.isFinite(x))return "—";
+  return x!==0&&Math.abs(x)<0.01?x.toPrecision(2):x.toLocaleString("en-CA",{maximumFractionDigits:2,useGrouping:false});
 }
 function timelineExactQuantity(q) {
   if (q?.value == null) return "Value not recorded";
@@ -185,8 +201,8 @@ function timelineReferenceText(row) {
   if (!ranges.length) return "Not returned";
   return ranges.map(r => {
     const bounds = [];
-    if (r.low?.value != null) bounds.push("Low "+timelineExactQuantity(r.low));
-    if (r.high?.value != null) bounds.push("High "+timelineExactQuantity(r.high));
+    if (r.low?.value != null) bounds.push("Low "+[r.low.comparator,timelineDisplayNumber(r.low.value),timelineUnitLabel(r.low)].filter(Boolean).join(" "));
+    if (r.high?.value != null) bounds.push("High "+[r.high.comparator,timelineDisplayNumber(r.high.value),timelineUnitLabel(r.high)].filter(Boolean).join(" "));
     if (r.text) bounds.push(r.text);
     const type = codeText(r.type);
     if (type) bounds.push("Type: "+type);
@@ -328,6 +344,7 @@ function timelineSetDateError(text) {
 }
 function timelineSetPressed() {
   document.querySelectorAll("[data-timeline-range]").forEach(b=>b.setAttribute("aria-pressed",String(timelineState.range===b.dataset.timelineRange)));
+  tl("timeline-custom-dates").hidden=timelineState.range!=="custom";
 }
 function timelineOpenAll() {
   timelineState.category="all";timelineState.search="";
@@ -392,7 +409,7 @@ function timelineRenderPicker(preserveFocus=true) {
     trigger.type="button";trigger.dataset.topic=bucket.key;
     trigger.setAttribute("aria-expanded",String(expanded));
     trigger.setAttribute("aria-controls","timeline-topic-"+bucket.key);
-    trigger.append(timelineNode("span",bucket.label),timelineNode("span",bucket.groups.length+" "+(expanded?"−":"+"),"timeline-topic-count"));
+    trigger.append(timelineNode("span",bucket.label),timelineNode("span",expanded?"−":"+","timeline-topic-count"));
     trigger.addEventListener("click",()=>{
       if(bucket.key===timelineState.category&&!timelineState.search.trim()){
         timelineState.category="all";timelineSetActive(null);timelineRenderPicker();timelineRenderDetail();tl("timeline-all-categories").focus();
@@ -408,9 +425,9 @@ function timelineRenderPicker(preserveFocus=true) {
       button.setAttribute("aria-current", String(g.key===timelineState.active));
       const labels=timelineNode("span");
       labels.appendChild(timelineNode("span",g.displayName,"measurement-option-name"));
-      const meta=g.isBloodPressure?"Systolic and diastolic":g.parentName||timelineCategoryLabel([...g.categories][0]);
-      if(meta)labels.appendChild(timelineNode("span",meta,"measurement-option-meta"));
-      button.append(labels,timelineNode("span",g.rows.length.toString(),"measurement-option-count"));
+      // If duplicate display labels have genuinely different source panel contexts, distinguish them.
+      if(bucket.groups.filter(other=>other.displayName===g.displayName).length>1)labels.appendChild(timelineNode("span",g.bpContext||g.parentName||"Separate recorded test","measurement-option-meta"));
+      button.append(labels);
       button.addEventListener("click",()=>{if(timelineState.active!==g.key)timelineOpenMeasurement(g,true);});
       children.appendChild(button);if(g.key===timelineState.active)selectedButton=button;
     }
@@ -418,13 +435,13 @@ function timelineRenderPicker(preserveFocus=true) {
   }
   if(previouslyFocused)(selectedButton||activeTopicButton||tl("timeline-all-categories")).focus();
   tl("timeline-all-categories").setAttribute("aria-current",String(!timelineState.active));
-  tl("timeline-group-count").textContent=buckets.length+" "+(buckets.length===1?"category":"categories")+" · "+groups.length+" "+(groups.length===1?"measurement":"measurements");
   tl("timeline-no-measurements").hidden=!!groups.length;
   timelineRenderTopicOverview(buckets);
 }
 function timelinePreset(years) {
   const group=timelineState.groups.find(g=>g.key===timelineState.active);
   const latest=group?.rows.filter(r=>r.day).map(r=>r.day).sort().pop();
+  if(years==="custom"){timelineState.range="custom";timelineSetPressed();tl("timeline-start").focus();return;}
   if(years==="all"){
     timelineState.range="all";timelineState.from="";timelineState.to="";
   } else if(latest) {
@@ -470,22 +487,6 @@ function initializeTimeline() {
     timelineState.geometry.forEach((p,i)=>{const d=(p.x-x)**2+(p.y-y)**2;if(d<best){best=d;closest=i;}});
     timelineFocusPoint(closest);
   });
-  tl("timeline-add-latest").addEventListener("click",()=>{
-    for(const row of timelineState.latestRows)if(!timelineState.selected.has(row.key))timelineToggleSelection(row,true);
-  });
-  tl("visit-clear-results").addEventListener("click",()=>{
-    timelineState.selected.clear();timelineRenderSelections();timelineRenderDetail();
-    tl("visit-selection-status").textContent="Selection cleared.";
-  });
-  tl("visit-copy-results").addEventListener("click",async()=>{
-    if(!timelineState.selected.size)return;
-    try {
-      await navigator.clipboard.writeText([...timelineState.selected.values()].map(timelineSelectionText).join("\n"));
-      tl("visit-selection-status").textContent="Selected measurements copied.";
-    } catch {
-      tl("visit-selection-status").textContent="Copy unavailable. You can select and copy the visible list.";
-    }
-  });
   if(typeof ResizeObserver==="function"){
     const observer=new ResizeObserver(()=>timelineDrawChart());
     observer.observe(tl("timeline-chart"));
@@ -494,18 +495,17 @@ function initializeTimeline() {
 }
 function loadTimeline(data) {
   const patientId=data.patient?.id || null;
-  // A reconnect or a different patient must never inherit selections.
-  timelineState.selected.clear();
+  // Reconnect always rebuilds the patient-specific timeline.
   timelineState.patientId=patientId;
   timelineState.category="all";timelineState.search="";
   tl("timeline-search").value="";
   timelineState.retrieval=data.retrieval?.results?.status||"unavailable";
   const built=buildTimelineGroups(timelineState.retrieval==="unavailable"?[]:data.results||[]);
   timelineState.groups=built.groups;timelineState.rows=built.rows;
-  tl("timeline-source-status").textContent=timelineState.retrieval==="unavailable"?"Observation retrieval failed. Timeline data is unavailable.":
-    (data.results||[]).length+" observation records returned · "+timelineHealthBuckets(built.groups).length+" health categories";
+  tl("timeline-source-status").hidden=timelineState.retrieval!=="unavailable";
+  tl("timeline-source-status").textContent=timelineState.retrieval==="unavailable"?"Results couldn't be retrieved.":"";
   timelineSetActive(null);
-  timelineRenderPicker(false);timelineRenderDetail();timelineRenderSelections();
+  timelineRenderPicker(false);timelineRenderDetail();
 }
 
 function timelineRenderDetail() {
@@ -515,8 +515,7 @@ function timelineRenderDetail() {
   if(!group){
     timelineState.points=[];timelineState.plotLines=[];timelineState.geometry=[];timelineState.band=null;timelineState.latestRow=null;timelineState.latestRows=[];
     tl("timeline-chart-container").hidden=true;
-    tl("timeline-history").replaceChildren();
-    tl("timeline-add-latest").disabled=true;insightRefreshTimeline(null);return;
+    tl("timeline-uncharted-list").replaceChildren();tl("timeline-uncharted").hidden=true;insightRefreshTimeline(null);return;
   }
   const rows=timelineRowsInRange(group);
   const allSeries=timelineSeries(group.rows);
@@ -529,11 +528,12 @@ function timelineRenderDetail() {
   const selectedSeries=allSeries.find(s=>s.key===timelineState.series);
   const unitSelect=tl("timeline-series");unitSelect.replaceChildren();
   if(!allSeries.length)timelineOption(unitSelect,"No chartable values","");
-  allSeries.forEach(s=>timelineOption(unitSelect,s.label+" · "+s.rows.length+" total",s.key));
+  allSeries.forEach(s=>timelineOption(unitSelect,s.label,s.key));
+  tl("timeline-unit-control").hidden=allSeries.length<2;
   unitSelect.value=timelineState.series;unitSelect.disabled=allSeries.length<2;
   tl("timeline-measurement-name").textContent=group?.displayName||"Choose a measurement";
-  tl("timeline-measurement-context").textContent=group?
-    [timelineTopicLabel(group.topic),group.name!==group.displayName?"Source: "+group.name:"",group.isBloodPressure?"Systolic and diastolic · "+group.bpContext+" · same coded unit per chart":group.parentName,group.isBloodPressure?"":group.coding?.code?"Code "+group.coding.code:"No coded identifier"].filter(Boolean).join(" · "):"";
+  tl("timeline-measurement-context").textContent=group.isBloodPressure?"Systolic and diastolic":timelineTopicLabel(group.topic);
+  tl("timeline-range-note").textContent=timelineState.range==="1"||timelineState.range==="3"?"Period ends "+timelineFormatDate(timelineState.to)+", the latest recorded date.":"";
   timelineSetPressed();
   document.querySelectorAll("[data-timeline-range]").forEach(b=>{b.disabled=!group;});
   tl("timeline-start").disabled=!group;tl("timeline-end").disabled=!group;tl("timeline-date-apply").disabled=!group;
@@ -554,30 +554,22 @@ function timelineRenderDetail() {
   tl("timeline-latest").textContent=latest?(tiedLatest?"Multiple results":timelineDisplayNumber(latest.value.valueQuantity.value)+" "+unit):"—";
   tl("timeline-latest-date").textContent=latest?(timelineFormatDate(latest.rawDate)+(tiedLatest?" · same recorded time":"")):"No charted result in the selected dates.";
   tl("timeline-change").textContent=comparison?(comparison.delta>0?"+":"")+timelineDisplayNumber(comparison.delta)+" "+unit:"—";
+  tl("timeline-comparison-box").hidden=!comparison;
   tl("timeline-change-note").textContent=comparison?
     timelineFormatDate(comparison.first.rawDate)+" to "+timelineFormatDate(comparison.last.rawDate):
     "Requires two unambiguous, comparable dated measurements.";
   tl("timeline-chart-container").hidden=!points.length;
   tl("timeline-chart-empty").hidden=!!points.length;
-  tl("timeline-chart-empty").textContent=!group?"Choose a test from Measurements.":
-    !allSeries.length?"No finalized, exactly dated numeric values with matching coded units. See the recorded entries below.":"No chartable values for the selected dates and unit.";
-  const anyRanges=rows.some(r=>r.value.referenceRange?.length);
-  tl("timeline-reference-note").textContent=timelineState.band?"Shaded band: identical reference bounds returned for every charted measurement ("+
-    timelineDisplayNumber(timelineState.band.low)+"–"+timelineDisplayNumber(timelineState.band.high)+" "+timelineState.band.unit+").":
-    anyRanges?(group.isBloodPressure?"Reference ranges for systolic and diastolic readings, when returned, are shown separately in the history table.":"Recorded references are shown individually in the table. A shared chart band is not supported by these records."):"No reference ranges returned for the displayed entries.";
-  const excluded=rows.length-points.length;
-  const datesFiltered=!!(timelineState.from||timelineState.to);
-  const incomplete=datesFiltered?(group?.rows.filter(r=>!r.day).length||0):0;
-  tl("timeline-exclusions").textContent=(excluded?excluded+" of "+rows.length+" entries are table-only for this chart (different units, incomplete dates, status or non-numeric/bounded values). ":"")+
-    (incomplete?incomplete+" entries with incomplete dates are excluded by the date filter.":"");
-  tl("timeline-history-caption").textContent=rows.length+" recorded "+(rows.length===1?"entry":"entries")+
-    (datesFiltered?" in the selected dates":" across all dates")+". Exact source values, grouped by this measurement.";
+  tl("timeline-chart-empty").textContent=!allSeries.length?"These results are available below, but cannot be shown as a numeric trend.":"No comparable readings in the selected period.";
+  tl("timeline-reference-note").textContent=timelineState.band?"Shaded area: recorded reference interval ("+
+    timelineDisplayNumber(timelineState.band.low)+"–"+timelineDisplayNumber(timelineState.band.high)+" "+timelineState.band.unit+").":"";
+  const plotted=new Set(points.map(r=>r.key)),uncharted=rows.filter(r=>!plotted.has(r.key));
+  const incomplete=(timelineState.from||timelineState.to)?group.rows.filter(r=>!r.day).length:0;
+  timelineRenderUncharted(uncharted,points.length,incomplete);
   timelineState.latestRows=group.isBloodPressure?
     BP_SERIES.map(line=>timelineUniqueLatest(rows.filter(row=>row.bpSide===line.key))).filter(Boolean):
     [timelineUniqueLatest(rows)].filter(Boolean);
   timelineState.latestRow=timelineState.latestRows[0]||null;
-  timelineUpdateLatestButton();
-  timelineRenderHistory(rows);
   insightRefreshTimeline(group,rows);
   timelinePointReadout();timelineOnView();
 }
@@ -587,85 +579,47 @@ function timelineRenderBPMetrics(points,unit) {
     const data=points.filter(row=>row.bpSide===line.key);
     const latest=data[data.length-1],tied=!!latest&&data.length>1&&data[data.length-2].time===latest.time;
     const comparison=timelineCompare(data),metric=timelineNode("div",null,"timeline-bp-metric bp-"+line.key);
-    metric.append(timelineNode("p",line.label+" · latest charted","small muted"),
+    metric.append(timelineNode("p",line.label+" · latest in period","small muted"),
       timelineNode("p",latest?(tied?"Multiple results":timelineDisplayNumber(latest.value.valueQuantity.value)+" "+unit):"—","timeline-big-value"),
       timelineNode("p",latest?timelineFormatDate(latest.rawDate)+(tied?" · same recorded time":""):"No charted reading in these dates.","small muted"));
-    metric.appendChild(timelineNode("p",comparison?"Recorded change: "+(comparison.delta>0?"+":"")+timelineDisplayNumber(comparison.delta)+" "+unit:"No unambiguous comparison.","small muted"));
+    metric.appendChild(timelineNode("p",comparison?"Recorded change: "+(comparison.delta>0?"+":"")+timelineDisplayNumber(comparison.delta)+" "+unit:"","small muted"));
     box.appendChild(metric);
   }
 }
-function timelineUpdateLatestButton() {
-  const group=timelineState.groups.find(g=>g.key===timelineState.active);
-  const rows=timelineState.latestRows;
-  const pending=rows.filter(row=>!timelineState.selected.has(row.key));
-  tl("timeline-add-latest").disabled=!pending.length;
-  tl("timeline-add-latest").textContent=rows.length&&!pending.length?"Latest added":group?.isBloodPressure?"Add latest BP readings":"Add latest to visit";
-  tl("timeline-add-latest").title=rows.length?(group?.isBloodPressure?"Add the most recent uniquely dated entry for each available component. Dates may differ.":"Add the latest uniquely dated result."):
-    "No unique latest dated result; select individual rows instead.";
-}
-function timelineRenderHistory(rows) {
-  const tbody=tl("timeline-history");tbody.replaceChildren();
-  for(const row of rows) {
-    const tr=timelineNode("tr");
-    const dateCell=timelineNode("td",timelineFormatDate(row.rawDate),"timeline-row-date");
-    if(row.rawDate)dateCell.title=row.rawDate;
-    const resultCell=timelineNode("td");
-    const group=timelineState.groups.find(g=>g.key===timelineState.active);
-    if(group?.isBloodPressure)resultCell.appendChild(timelineNode("span",row.bpSide==="systolic"?"Systolic":"Diastolic","timeline-bp-label"));
-    resultCell.appendChild(timelineNode("span",timelineValue(row)));
-    tr.append(dateCell,resultCell,timelineNode("td",timelineReferenceText(row)),timelineNode("td",row.status));
-    const td=timelineNode("td");const label=timelineNode("label",null,"timeline-visit-check");
-    const input=timelineNode("input");input.type="checkbox";input.checked=timelineState.selected.has(row.key);
-    input.disabled=TIMELINE_EXCLUDED_STATUSES.has(row.status);
-    input.dataset.rowKey = row.key;
-    input.setAttribute("aria-label","Select "+row.name+", "+timelineFormatDate(row.rawDate)+", "+timelineValue(row)+" for visit");
-    input.addEventListener("change",()=>timelineToggleSelection(row,input.checked));
-    label.appendChild(input);td.appendChild(label);tr.appendChild(td);tbody.appendChild(tr);
+function timelineRenderUncharted(rows,charted,incomplete){
+  const list=tl("timeline-uncharted-list");list.replaceChildren();
+  tl("timeline-uncharted").hidden=!rows.length&&!incomplete;
+  tl("timeline-uncharted-title").textContent=charted?"Results not shown on this chart":"Recorded results";
+  tl("timeline-uncharted-note").textContent=(charted&&rows.length?"These entries cannot be compared on this chart because of their units, dates, status or result type. ":"")+(incomplete?incomplete+" undated entries are excluded by this date filter.":"");
+  for(const row of rows){
+    const li=timelineNode("li");
+    const q=row.value.valueQuantity;
+    const value=q&&Number.isFinite(q.value)?[q.comparator,timelineDisplayNumber(q.value),timelineUnitLabel(q)].filter(Boolean).join(" "):timelineValue(row);
+    const label=row.bpSide?(row.bpSide==="systolic"?"Systolic":"Diastolic"):insightFriendlyName(row.name);
+    li.append(timelineNode("strong",label+": "+value),timelineNode("span",timelineFormatDate(row.rawDate)+(TIMELINE_CHART_STATUSES.has(row.status)?"":" · "+row.status),"small muted"));
+    if(row.value.referenceRange?.length)li.append(timelineNode("span",timelineReferenceText(row),"small muted"));
+    list.append(li);
   }
-  tl("timeline-history-table").hidden=!rows.length;tl("timeline-history-empty").hidden=!!rows.length;
-  tl("timeline-history-empty").textContent=timelineState.retrieval==="unavailable"?"Measurement history unavailable.":
-    timelineState.active?"No entries match the selected date range.":"Choose an available measurement.";
-}
-function timelineSelectionText(row) {
-  return [row.name+(row.parentName?" ("+row.parentName+")":""),timelineValue(row),row.rawDate||"Date not recorded","Status: "+row.status,"Reference: "+timelineReferenceText(row)].join(" · ");
-}
-function timelineToggleSelection(row,selected) {
-  if(TIMELINE_EXCLUDED_STATUSES.has(row.status))return;
-  if(selected)timelineState.selected.set(row.key,row);else timelineState.selected.delete(row.key);
-  timelineRenderSelections();
-  // Update the existing controls without removing the focused checkbox.
-  document.querySelectorAll("#timeline-history input[data-row-key]").forEach(input=>{
-    input.checked=timelineState.selected.has(input.dataset.rowKey);
-  });
-  timelineUpdateLatestButton();
-  tl("timeline-selection-status").textContent=selected?"Measurement added to visit preparation.":"Measurement removed from visit preparation.";
-}
-function timelineRenderSelections() {
-  const count=timelineState.selected.size;tl("timeline-selected-count").textContent=String(count);
-  tl("visit-selected-empty").hidden=!!count;tl("visit-copy-results").disabled=!count;tl("visit-clear-results").disabled=!count;
-  const list=tl("visit-selected-results");list.replaceChildren();
-  for(const row of timelineState.selected.values()){
-    const li=timelineNode("li"),copy=timelineNode("div");
-    copy.append(timelineNode("strong",row.name),timelineNode("p",timelineValue(row)+" · "+timelineFormatDate(row.rawDate)+" · "+row.status));
-    const remove=timelineNode("button","Remove","button secondary");remove.type="button";
-    remove.setAttribute("aria-label","Remove "+row.name+" "+timelineFormatDate(row.rawDate));
-    remove.addEventListener("click",()=>{timelineToggleSelection(row,false);tl("visit-selection-status").textContent="Measurement removed.";});
-    li.append(copy,remove);list.appendChild(li);
-  }
-  if(typeof visitRefreshBrief==="function")visitRefreshBrief();
 }
 function timelineFocusPoint(index) {
   if(!timelineState.points.length)return;
   timelineState.pointIndex=Math.min(timelineState.points.length-1,Math.max(0,index));
   timelinePointReadout();timelineDrawChart();
 }
-function timelinePointReadout() {
-  const points=timelineState.points,i=timelineState.pointIndex,row=points[i];
-  tl("timeline-point-readout").textContent=row?((timelineState.plotLines.some(line=>line.key==="systolic"||line.key==="diastolic")?(row.bpSide==="systolic"?"Systolic · ":"Diastolic · "):"")+timelineFormatDate(row.rawDate)+" · "+timelineValue(row)+" ("+(i+1)+" of "+points.length+")"):"";
+function timelinePointReadout(){
+  const points=timelineState.points,i=timelineState.pointIndex,row=points[i],readout=tl("timeline-point-readout");
+  const side=row?.bpSide?row.bpSide==="systolic"?"Systolic · ":"Diastolic · ":"";
+  readout.textContent=row?side+timelineFormatDate(row.rawDate)+" · "+timelineDisplayNumber(row.value.valueQuantity.value)+" "+timelineUnitLabel(row.value.valueQuantity):"";
+  if(row){
+    const ref=row.value.referenceRange?.length?timelineReferenceText(row):"";
+    const flags=visitSourceFlags(row);
+    if(ref)readout.textContent+=" · "+ref;
+    if(flags.length)readout.textContent+=" · Recorded flag: "+flags.join(", ");
+    readout.title=timelineExactQuantity(row.value.valueQuantity);
+  }else readout.title="";
   tl("timeline-point-prev").disabled=i<=0;
   tl("timeline-point-next").disabled=!row||i>=points.length-1;
-  const chart=tl("timeline-chart");
-  chart.setAttribute("aria-label",row?tl("timeline-measurement-name").textContent+", "+points.length+" charted readings. "+(timelineState.plotLines.some(line=>line.key==="systolic"||line.key==="diastolic")?"Systolic uses a solid green line; diastolic uses a dashed brown line. ":"")+"Use previous and next buttons or read the history table for exact values.":"No chartable measurement.");
+  tl("timeline-chart").setAttribute("aria-label",row?tl("timeline-measurement-name").textContent+", "+points.length+" recorded readings. Use Previous or Next to inspect each reading.":"No chartable measurement.");
 }
 function timelineOnView() {
   if(tl("view-timeline").hidden)return;
